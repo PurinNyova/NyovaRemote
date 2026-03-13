@@ -1,0 +1,24 @@
+{
+  "name": "nyovaremote",
+  "version": "1.0.0",
+  "description": "Local web-based remote management app for office LAN administration",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
+  },
+  "keywords": [
+    "lan",
+    "remote-management",
+    "powershell",
+    "rdp",
+    "windows"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2",
+    "supertest": "^7.1.1"
+  }
+}
