@@ -60,6 +60,87 @@ test('host CRUD endpoints work end-to-end', async () => {
   assert.equal(deleteResponse.status, 204);
 });
 
+test('host creation accepts Windows hostnames like PC-01', async () => {
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  const createResponse = await request(app)
+    .post('/api/hosts')
+    .send({ name: 'Office PC', address: 'PC-01', notes: '' });
+
+  assert.equal(createResponse.status, 201);
+  assert.equal(createResponse.body.address, 'PC-01');
+});
+
+test('credential CRUD endpoints work end-to-end', async () => {
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  const createResponse = await request(app)
+    .post('/api/credentials')
+    .send({
+      name: 'Helpdesk Admin',
+      username: 'administrator',
+      password: 'Password123!',
+      domain: 'OFFICE',
+      authMode: 'Default',
+    });
+
+  assert.equal(createResponse.status, 201);
+  const credentialId = createResponse.body.id;
+
+  const listResponse = await request(app).get('/api/credentials');
+  assert.equal(listResponse.status, 200);
+  assert.equal(listResponse.body.length, 1);
+
+  const updateResponse = await request(app)
+    .put(`/api/credentials/${credentialId}`)
+    .send({
+      name: 'Helpdesk Admin Updated',
+      username: 'administrator',
+      password: 'Password123!',
+      domain: 'OFFICE',
+      authMode: 'Negotiate',
+    });
+
+  assert.equal(updateResponse.status, 200);
+  assert.equal(updateResponse.body.name, 'Helpdesk Admin Updated');
+  assert.equal(updateResponse.body.authMode, 'Negotiate');
+
+  const deleteResponse = await request(app).delete(`/api/credentials/${credentialId}`);
+  assert.equal(deleteResponse.status, 204);
+});
+
+test('host credentialId must reference an existing credential profile', async () => {
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  const invalidHostResponse = await request(app)
+    .post('/api/hosts')
+    .send({ name: 'Office-01', address: '192.168.1.10', notes: '', credentialId: 'missing' });
+
+  assert.equal(invalidHostResponse.status, 400);
+
+  const credentialResponse = await request(app)
+    .post('/api/credentials')
+    .send({
+      name: 'Helpdesk Admin',
+      username: 'administrator',
+      password: 'Password123!',
+      domain: 'OFFICE',
+      authMode: 'Default',
+    });
+
+  const credentialId = credentialResponse.body.id;
+
+  const validHostResponse = await request(app)
+    .post('/api/hosts')
+    .send({ name: 'Office-01', address: '192.168.1.10', notes: '', credentialId });
+
+  assert.equal(validHostResponse.status, 201);
+  assert.equal(validHostResponse.body.credentialId, credentialId);
+});
+
 test('preset CRUD endpoints work end-to-end', async () => {
   const { createApp } = require('../src/app');
   const app = createApp();
@@ -113,4 +194,34 @@ test('command execution validates missing resources', async () => {
     .send({ hostIds: [hostResponse.body.id], presetId: 'missing' });
 
   assert.equal(missingPresetResponse.status, 404);
+});
+
+test('power actions validate payload without invoking PowerShell', async () => {
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  const restartEmpty = await request(app)
+    .post('/api/actions/restart')
+    .send({ hostIds: [] });
+  assert.equal(restartEmpty.status, 400);
+
+  const shutdownEmpty = await request(app)
+    .post('/api/actions/shutdown')
+    .send({ hostIds: [] });
+  assert.equal(shutdownEmpty.status, 400);
+});
+
+test('terminal endpoint validates payload and missing host', async () => {
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  const missingCommand = await request(app)
+    .post('/api/terminal/execute')
+    .send({ hostId: 'missing', command: '' });
+  assert.equal(missingCommand.status, 400);
+
+  const missingHost = await request(app)
+    .post('/api/terminal/execute')
+    .send({ hostId: 'missing', command: 'Get-Date' });
+  assert.equal(missingHost.status, 404);
 });

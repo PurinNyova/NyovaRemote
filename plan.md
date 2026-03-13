@@ -7,14 +7,16 @@ Build a local, web-based remote management application for office LAN usage that
 1. Provide quick host access over LAN from a browser-based dashboard.
 2. Support one-click RDP launch using native Windows Remote Desktop.
 3. Support reusable PowerShell command presets using `Invoke-Command`.
-4. Keep the first version local-first, simple to deploy, and optimized for a trusted office environment.
-5. Expose backend endpoints that can be tested automatically.
+4. Support Windows hostname targeting such as `PC-01` in addition to IP addresses.
+5. Include credential profiles so administrators can select how remoting authenticates.
+6. Keep the first version local-first, simple to deploy, and optimized for a trusted office environment.
+7. Expose backend endpoints that can be tested automatically.
 
 ## Recommended Stack
 - **Backend:** Node.js + Express
 - **Frontend:** Static HTML/CSS/JavaScript served by Express
 - **Execution layer:** PowerShell invoked from the Node backend
-- **Storage:** JSON file persistence for hosts and command presets
+- **Storage:** JSON file persistence for hosts, presets, credentials, and history
 - **Testing:** Node test runner + Supertest for endpoint tests
 - **Process model:** Single local server running on an admin workstation
 
@@ -34,21 +36,40 @@ Build a local, web-based remote management application for office LAN usage that
 ### Additional Essential Features
 3. **Host Inventory Management**
    - Add, edit, delete, and list managed hosts.
+   - Accept hostnames like `PC-01`, FQDNs, or IP addresses.
    - Persist host metadata locally.
    - Show host health fields such as last execution time and last known status.
 
-4. **Execution History / Audit Log**
+4. **Credential Profiles**
+   - Store reusable credential profiles with display name, username, auth mode, and optional domain.
+   - Link a default credential profile to each host.
+   - Keep secrets separate from host inventory for cleaner administration.
+   - For v1, store passwords locally in plain JSON only for trusted LAN use, with clear upgrade path to DPAPI or Windows Credential Manager.
+
+5. **Execution History / Audit Log**
    - Persist a recent history of remote actions.
-   - Record what preset was run, against which host, when, and whether it succeeded.
+   - Record what action was run, against which host, when, and whether it succeeded.
    - Useful for office accountability and troubleshooting.
 
-5. **Connection Test / Ping Check**
+6. **Connection Test / Ping Check**
    - Provide a lightweight endpoint to test whether a host is reachable.
    - Helps admins avoid launching commands against offline systems.
 
-6. **Safety Guardrails**
-   - Only allow command execution through saved presets, not arbitrary shell input in v1.
-   - Basic validation on hostnames, IPs, and preset payloads.
+7. **Power Actions**
+   - One-click restart and shutdown operations for managed hosts.
+   - Use PowerShell remoting or built-in Windows shutdown tooling.
+   - Require explicit host selection and log every action.
+
+8. **Remote Terminal**
+   - Provide a controlled remote terminal panel for ad-hoc commands.
+   - Support selecting a host and credential profile, then run a command via `Invoke-Command`.
+   - Return stdout/stderr with action history.
+   - Intended for trusted admin usage only.
+
+9. **Safety Guardrails**
+   - Validate hostnames, IPs, usernames, and preset payloads.
+   - Default to preset-based execution for routine operations.
+   - Keep remote terminal clearly separated as an advanced/admin-only action.
    - Restrict app binding to local/LAN-oriented deployment configuration.
 
 ## High-Level Architecture
@@ -56,8 +77,10 @@ Build a local, web-based remote management application for office LAN usage that
 ### Frontend
 A single-page dashboard with sections for:
 - Host inventory
+- Credential profiles
 - Command presets
 - Quick actions
+- Remote terminal
 - Execution history
 - Result viewer
 
@@ -69,12 +92,19 @@ Planned endpoints:
 - `PUT /api/hosts/:id`
 - `DELETE /api/hosts/:id`
 - `POST /api/hosts/:id/ping`
+- `GET /api/credentials`
+- `POST /api/credentials`
+- `PUT /api/credentials/:id`
+- `DELETE /api/credentials/:id`
 - `GET /api/presets`
 - `POST /api/presets`
 - `PUT /api/presets/:id`
 - `DELETE /api/presets/:id`
 - `POST /api/rdp/launch`
+- `POST /api/actions/restart`
+- `POST /api/actions/shutdown`
 - `POST /api/commands/execute`
+- `POST /api/terminal/execute`
 - `GET /api/history`
 
 ### Data Model
@@ -84,8 +114,19 @@ Planned endpoints:
 - `name`
 - `address`
 - `notes`
+- `credentialId` (nullable)
 - `lastStatus`
 - `lastSeenAt`
+- `createdAt`
+- `updatedAt`
+
+#### Credential Profile
+- `id`
+- `name`
+- `username`
+- `password`
+- `domain`
+- `authMode`
 - `createdAt`
 - `updatedAt`
 
@@ -99,9 +140,10 @@ Planned endpoints:
 
 #### History Entry
 - `id`
-- `type` (`rdp`, `command`, `ping`)
+- `type` (`rdp`, `command`, `ping`, `restart`, `shutdown`, `terminal`)
 - `targetHostIds`
 - `presetId` (nullable)
+- `credentialId` (nullable)
 - `status`
 - `summary`
 - `details`
@@ -118,21 +160,26 @@ Planned endpoints:
 ### Phase 2: Data and API Foundations
 - Implement JSON-backed storage helpers.
 - Implement CRUD endpoints for hosts.
+- Implement CRUD endpoints for credential profiles.
 - Implement CRUD endpoints for presets.
 - Implement history logging service.
 - Implement health endpoint.
 
 ### Phase 3: Remote Operations
+- Implement hostname-friendly host targeting.
 - Implement ping endpoint using PowerShell.
 - Implement RDP launch endpoint using `mstsc`.
+- Implement restart and shutdown endpoints.
 - Implement preset execution endpoint using `Invoke-Command`.
+- Implement remote terminal endpoint using `Invoke-Command`.
 - Add result normalization and error handling.
 
 ### Phase 4: Web UI
 - Build dashboard layout.
 - Add host management forms.
+- Add credential management forms.
 - Add preset management forms.
-- Add quick launch and execute actions.
+- Add quick launch, power actions, and terminal actions.
 - Add history viewer and result panel.
 
 ### Phase 5: Quality and Validation
@@ -144,8 +191,10 @@ Planned endpoints:
 - This tool is intended for trusted LAN environments and admin usage.
 - PowerShell remoting must already be configured in the office environment.
 - Native RDP launch works on Windows only.
-- For v1, avoid arbitrary command entry to reduce misuse risk.
-- If future hardening is needed, add authentication, RBAC, encrypted storage, and HTTPS.
+- Host targeting supports PC names like `PC-01`, DNS names, and IP addresses.
+- For v1, credentials can be stored locally for convenience, but should be upgraded later to DPAPI or Windows Credential Manager.
+- Remote terminal is powerful and should be treated as an advanced admin-only tool.
+- If future hardening is needed, add authentication, RBAC, encrypted storage, secret vault integration, and HTTPS.
 
 ## Git / Delivery Workflow
 1. Create [`plan.md`](plan.md).
@@ -158,8 +207,9 @@ Planned endpoints:
 ## Definition of Done
 - [`plan.md`](plan.md) exists and reflects the agreed scope.
 - App can run locally and serve a web dashboard.
-- Hosts and presets can be managed through the API and UI.
-- RDP launch, ping, and preset execution endpoints function with validation.
+- Hosts, credentials, and presets can be managed through the API and UI.
+- RDP launch, ping, restart, shutdown, preset execution, and terminal endpoints function with validation.
+- Hostnames like `PC-01` are supported as normal targets.
 - History is recorded for remote actions.
 - Backend endpoint tests pass.
 - Git history contains milestone commits.

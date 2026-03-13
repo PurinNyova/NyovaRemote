@@ -4,9 +4,17 @@
   "description": "Local web-based remote management app for office LAN administration",
   "main": "src/server.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
-    "test": "node --test"
+    "start": "concurrently \"npm run backend:start\" \"npm run frontend:start\"",
+    "dev": "concurrently \"npm run backend:dev\" \"npm run frontend:dev\"",
+    "test": "concurrently \"npm run backend:test\" \"npm run frontend:test\"",
+    "backend:start": "node src/server.js",
+    "backend:dev": "node --watch src/server.js",
+    "backend:test": "node --test",
+    "frontend:install": "cd frontend && npm install",
+    "frontend:build": "cd frontend && npm run build",
+    "frontend:start": "cd frontend && npm run preview",
+    "frontend:dev": "cd frontend && npm run dev",
+    "frontend:test": "cd frontend && npm test"
   },
   "keywords": [
     "lan",
@@ -20,5 +28,8 @@
   "dependencies": {
     "express": "^4.21.2",
     "supertest": "^7.1.1"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
   }
 }

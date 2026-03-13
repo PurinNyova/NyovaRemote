@@ -34,6 +34,10 @@
             <input id="hostAddress" name="address" placeholder="192.168.1.21" required />
           </label>
           <label>
+            Credential Profile
+            <select id="hostCredentialId" name="credentialId"></select>
+          </label>
+          <label>
             Notes
             <textarea id="hostNotes" name="notes" rows="3" placeholder="Accounting workstation"></textarea>
           </label>
@@ -43,6 +47,46 @@
           </div>
         </form>
         <div id="hostsList" class="stack list"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Credential Profiles</h2>
+        </div>
+        <form id="credentialForm" class="stack">
+          <input type="hidden" id="credentialId" />
+          <label>
+            Name
+            <input id="credentialName" name="name" placeholder="Helpdesk Admin" required />
+          </label>
+          <label>
+            Username
+            <input id="credentialUsername" name="username" placeholder="administrator" required />
+          </label>
+          <label>
+            Password
+            <input id="credentialPassword" name="password" type="password" placeholder="Password" required />
+          </label>
+          <label>
+            Domain (optional)
+            <input id="credentialDomain" name="domain" placeholder="OFFICE" />
+          </label>
+          <label>
+            Auth Mode
+            <select id="credentialAuthMode" name="authMode">
+              <option value="Default">Default</option>
+              <option value="Negotiate">Negotiate</option>
+              <option value="Kerberos">Kerberos</option>
+              <option value="CredSSP">CredSSP</option>
+              <option value="Basic">Basic</option>
+            </select>
+          </label>
+          <div class="row">
+            <button type="submit">Save Credential</button>
+            <button type="button" id="credentialFormReset">Clear</button>
+          </div>
+        </form>
+        <div id="credentialsList" class="stack list"></div>
       </section>
 
       <section class="panel">
@@ -84,11 +128,40 @@
             Preset
             <select id="executePresetId"></select>
           </label>
+          <label>
+            Credential Profile (optional)
+            <select id="executeCredentialId"></select>
+          </label>
           <div class="row">
             <button type="submit">Run Preset</button>
+            <button type="button" id="restartButton">Restart</button>
+            <button type="button" id="shutdownButton" class="danger">Shutdown</button>
           </div>
         </form>
         <div id="resultPanel" class="result-panel">Execution results will appear here.</div>
+      </section>
+
+      <section class="panel wide">
+        <div class="panel-header">
+          <h2>Remote Terminal</h2>
+        </div>
+        <form id="terminalForm" class="stack">
+          <label>
+            Host
+            <select id="terminalHostId"></select>
+          </label>
+          <label>
+            Credential Profile (optional)
+            <select id="terminalCredentialId"></select>
+          </label>
+          <label>
+            Command
+            <textarea id="terminalCommand" rows="6" placeholder="Get-Service | Select-Object -First 5"></textarea>
+          </label>
+          <div class="row">
+            <button type="submit">Run Command</button>
+          </div>
+        </form>
       </section>
 
       <section class="panel wide">
@@ -109,11 +182,31 @@
           <span class="badge host-status"></span>
         </div>
         <p class="host-notes muted"></p>
+        <p class="muted host-credential"></p>
         <p class="muted host-seen"></p>
         <div class="row wrap">
           <button data-action="edit">Edit</button>
           <button data-action="ping">Ping</button>
           <button data-action="rdp">Launch RDP</button>
+          <button data-action="restart">Restart</button>
+          <button data-action="shutdown" class="danger">Shutdown</button>
+          <button data-action="delete" class="danger">Delete</button>
+        </div>
+      </article>
+    </template>
+
+    <template id="credentialTemplate">
+      <article class="card">
+        <div class="card-top">
+          <div>
+            <h3 class="credential-name"></h3>
+            <p class="muted credential-username"></p>
+          </div>
+          <span class="badge credential-auth"></span>
+        </div>
+        <p class="muted credential-domain"></p>
+        <div class="row wrap">
+          <button data-action="edit">Edit</button>
           <button data-action="delete" class="danger">Delete</button>
         </div>
       </article>

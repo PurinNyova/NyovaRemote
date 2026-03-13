@@ -17,14 +17,33 @@ const {
   deletePreset,
 } = require('./services/presetsService');
 const { listHistory, addHistoryEntry } = require('./services/historyService');
-const { pingHost, launchRdp, executePresetOnHost } = require('./services/remoteService');
-const { validateHostPayload, validatePresetPayload } = require('./lib/validation');
+const {
+  listCredentials,
+  getCredentialById,
+  createCredential,
+  updateCredential,
+  deleteCredential,
+} = require('./services/credentialsService');
+const {
+  pingHost,
+  launchRdp,
+  executeScriptOnHost,
+  restartHost,
+  shutdownHost,
+  executeTerminalOnHost,
+} = require('./services/remoteService');
+const {
+  validateHostPayload,
+  validatePresetPayload,
+  validateCredentialPayload,
+  validateTerminalPayload,
+} = require('./lib/validation');
 
 function createApp() {
   const app = express();
 
   app.use(express.json());
-  app.use(express.static(path.join(process.cwd(), 'public')));
+  app.use(express.static(path.join(process.cwd(), 'frontend', 'dist')));
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -44,10 +63,19 @@ function createApp() {
       return res.status(400).json({ errors });
     }
 
+    const credentialId = req.body.credentialId ?? null;
+    if (credentialId) {
+      const credential = getCredentialById(credentialId);
+      if (!credential) {
+        return res.status(400).json({ error: 'Credential profile not found.' });
+      }
+    }
+
     const host = createHost({
       name: req.body.name.trim(),
       address: req.body.address.trim(),
       notes: (req.body.notes || '').trim(),
+      credentialId,
     });
 
     return res.status(201).json(host);
@@ -59,10 +87,19 @@ function createApp() {
       return res.status(400).json({ errors });
     }
 
+    const credentialId = req.body.credentialId ?? null;
+    if (credentialId) {
+      const credential = getCredentialById(credentialId);
+      if (!credential) {
+        return res.status(400).json({ error: 'Credential profile not found.' });
+      }
+    }
+
     const host = updateHost(req.params.id, {
       name: req.body.name.trim(),
       address: req.body.address.trim(),
       notes: (req.body.notes || '').trim(),
+      credentialId,
     });
 
     if (!host) {
@@ -116,6 +153,58 @@ function createApp() {
 
       return res.status(500).json({ error: error.message });
     }
+  });
+
+  app.get('/api/credentials', (_req, res) => {
+    res.json(listCredentials());
+  });
+
+  app.post('/api/credentials', (req, res) => {
+    const errors = validateCredentialPayload(req.body);
+    if (errors.length) {
+      return res.status(400).json({ errors });
+    }
+
+    const credential = createCredential({
+      name: req.body.name.trim(),
+      username: req.body.username.trim(),
+      password: req.body.password,
+      domain: (req.body.domain || '').trim(),
+      authMode: (req.body.authMode || 'Default').trim(),
+    });
+
+    return res.status(201).json(credential);
+  });
+
+  app.put('/api/credentials/:id', (req, res) => {
+    const errors = validateCredentialPayload(req.body);
+    if (errors.length) {
+      return res.status(400).json({ errors });
+    }
+
+    const credential = updateCredential(req.params.id, {
+      name: req.body.name.trim(),
+      username: req.body.username.trim(),
+      password: req.body.password,
+      domain: (req.body.domain || '').trim(),
+      authMode: (req.body.authMode || 'Default').trim(),
+    });
+
+    if (!credential) {
+      return res.status(404).json({ error: 'Credential profile not found.' });
+    }
+
+    return res.json(credential);
+  });
+
+  app.delete('/api/credentials/:id', (req, res) => {
+    const removed = deleteCredential(req.params.id);
+
+    if (!removed) {
+      return res.status(404).json({ error: 'Credential profile not found.' });
+    }
+
+    return res.status(204).send();
   });
 
   app.get('/api/presets', (_req, res) => {
@@ -198,8 +287,176 @@ function createApp() {
     }
   });
 
+  app.post('/api/actions/restart', async (req, res) => {
+    const { hostIds, credentialId } = req.body || {};
+
+    if (!Array.isArray(hostIds) || hostIds.length === 0) {
+      return res.status(400).json({ error: 'hostIds must be a non-empty array.' });
+    }
+
+    const credentialOverride = credentialId ? getCredentialById(credentialId) : null;
+    if (credentialId && !credentialOverride) {
+      return res.status(404).json({ error: 'Credential profile not found.' });
+    }
+
+    const hosts = hostIds.map((id) => getHostById(id)).filter(Boolean);
+    if (hosts.length !== hostIds.length) {
+      return res.status(404).json({ error: 'One or more hosts were not found.' });
+    }
+
+    const results = [];
+    const credentialCache = new Map();
+
+    for (const host of hosts) {
+      const hostCredentialId = credentialId ?? host.credentialId ?? null;
+      const resolvedCredential = credentialOverride
+        || (hostCredentialId ? (credentialCache.get(hostCredentialId) ?? getCredentialById(hostCredentialId)) : null);
+      if (hostCredentialId && resolvedCredential) {
+        credentialCache.set(hostCredentialId, resolvedCredential);
+      }
+
+      if (hostCredentialId && !resolvedCredential && !credentialOverride) {
+        results.push({
+          hostId: host.id,
+          hostName: host.name,
+          address: host.address,
+          credentialId: hostCredentialId,
+          ok: false,
+          stdout: '',
+          stderr: 'Credential profile not found.',
+        });
+        continue;
+      }
+
+      try {
+        const result = await restartHost(host.address, resolvedCredential);
+        updateHostStatus(host.id, {
+          lastStatus: result.ok ? 'restart-ok' : 'restart-failed',
+          lastSeenAt: new Date().toISOString(),
+        });
+
+        results.push({
+          hostId: host.id,
+          hostName: host.name,
+          address: host.address,
+          credentialId: hostCredentialId,
+          ...result,
+        });
+      } catch (error) {
+        results.push({
+          hostId: host.id,
+          hostName: host.name,
+          address: host.address,
+          credentialId: hostCredentialId,
+          ok: false,
+          stdout: '',
+          stderr: error.message,
+        });
+      }
+    }
+
+    const ok = results.every((item) => item.ok);
+    const summaryCredentialId = credentialId
+      || (hosts.every((host) => host.credentialId && host.credentialId === hosts[0].credentialId) ? hosts[0].credentialId : null);
+
+    addHistoryEntry({
+      type: 'restart',
+      targetHostIds: hosts.map((host) => host.id),
+      credentialId: summaryCredentialId,
+      status: ok ? 'success' : 'partial',
+      summary: `Restart requested for ${hosts.length} host(s)`,
+      details: results,
+    });
+
+    return res.json({ ok, results });
+  });
+
+  app.post('/api/actions/shutdown', async (req, res) => {
+    const { hostIds, credentialId } = req.body || {};
+
+    if (!Array.isArray(hostIds) || hostIds.length === 0) {
+      return res.status(400).json({ error: 'hostIds must be a non-empty array.' });
+    }
+
+    const credentialOverride = credentialId ? getCredentialById(credentialId) : null;
+    if (credentialId && !credentialOverride) {
+      return res.status(404).json({ error: 'Credential profile not found.' });
+    }
+
+    const hosts = hostIds.map((id) => getHostById(id)).filter(Boolean);
+    if (hosts.length !== hostIds.length) {
+      return res.status(404).json({ error: 'One or more hosts were not found.' });
+    }
+
+    const results = [];
+    const credentialCache = new Map();
+
+    for (const host of hosts) {
+      const hostCredentialId = credentialId ?? host.credentialId ?? null;
+      const resolvedCredential = credentialOverride
+        || (hostCredentialId ? (credentialCache.get(hostCredentialId) ?? getCredentialById(hostCredentialId)) : null);
+      if (hostCredentialId && resolvedCredential) {
+        credentialCache.set(hostCredentialId, resolvedCredential);
+      }
+
+      if (hostCredentialId && !resolvedCredential && !credentialOverride) {
+        results.push({
+          hostId: host.id,
+          hostName: host.name,
+          address: host.address,
+          credentialId: hostCredentialId,
+          ok: false,
+          stdout: '',
+          stderr: 'Credential profile not found.',
+        });
+        continue;
+      }
+
+      try {
+        const result = await shutdownHost(host.address, resolvedCredential);
+        updateHostStatus(host.id, {
+          lastStatus: result.ok ? 'shutdown-ok' : 'shutdown-failed',
+          lastSeenAt: new Date().toISOString(),
+        });
+
+        results.push({
+          hostId: host.id,
+          hostName: host.name,
+          address: host.address,
+          credentialId: hostCredentialId,
+          ...result,
+        });
+      } catch (error) {
+        results.push({
+          hostId: host.id,
+          hostName: host.name,
+          address: host.address,
+          credentialId: hostCredentialId,
+          ok: false,
+          stdout: '',
+          stderr: error.message,
+        });
+      }
+    }
+
+    const ok = results.every((item) => item.ok);
+    const summaryCredentialId = credentialId
+      || (hosts.every((host) => host.credentialId && host.credentialId === hosts[0].credentialId) ? hosts[0].credentialId : null);
+
+    addHistoryEntry({
+      type: 'shutdown',
+      targetHostIds: hosts.map((host) => host.id),
+      credentialId: summaryCredentialId,
+      status: ok ? 'success' : 'partial',
+      summary: `Shutdown requested for ${hosts.length} host(s)`,
+      details: results,
+    });
+
+    return res.json({ ok, results });
+  });
+
   app.post('/api/commands/execute', async (req, res) => {
-    const { hostIds, presetId } = req.body || {};
+    const { hostIds, presetId, credentialId } = req.body || {};
     const preset = getPresetById(presetId);
 
     if (!Array.isArray(hostIds) || hostIds.length === 0) {
@@ -210,16 +467,42 @@ function createApp() {
       return res.status(404).json({ error: 'Preset not found.' });
     }
 
+    const credentialOverride = credentialId ? getCredentialById(credentialId) : null;
+    if (credentialId && !credentialOverride) {
+      return res.status(404).json({ error: 'Credential profile not found.' });
+    }
+
     const hosts = hostIds.map((id) => getHostById(id)).filter(Boolean);
     if (hosts.length !== hostIds.length) {
       return res.status(404).json({ error: 'One or more hosts were not found.' });
     }
 
     const results = [];
+    const credentialCache = new Map();
 
     for (const host of hosts) {
+      const hostCredentialId = credentialId ?? host.credentialId ?? null;
+      const resolvedCredential = credentialOverride
+        || (hostCredentialId ? (credentialCache.get(hostCredentialId) ?? getCredentialById(hostCredentialId)) : null);
+      if (hostCredentialId && resolvedCredential) {
+        credentialCache.set(hostCredentialId, resolvedCredential);
+      }
+
+      if (hostCredentialId && !resolvedCredential && !credentialOverride) {
+        results.push({
+          hostId: host.id,
+          hostName: host.name,
+          address: host.address,
+          credentialId: hostCredentialId,
+          ok: false,
+          stdout: '',
+          stderr: 'Credential profile not found.',
+        });
+        continue;
+      }
+
       try {
-        const result = await executePresetOnHost(host.address, preset.scriptBlock);
+        const result = await executeScriptOnHost(host.address, preset.scriptBlock, resolvedCredential);
         updateHostStatus(host.id, {
           lastStatus: result.ok ? 'command-ok' : 'command-failed',
           lastSeenAt: new Date().toISOString(),
@@ -229,6 +512,7 @@ function createApp() {
           hostId: host.id,
           hostName: host.name,
           address: host.address,
+          credentialId: hostCredentialId,
           ...result,
         });
       } catch (error) {
@@ -236,6 +520,7 @@ function createApp() {
           hostId: host.id,
           hostName: host.name,
           address: host.address,
+          credentialId: hostCredentialId,
           ok: false,
           stdout: '',
           stderr: error.message,
@@ -244,11 +529,14 @@ function createApp() {
     }
 
     const ok = results.every((item) => item.ok);
+    const summaryCredentialId = credentialId
+      || (hosts.every((host) => host.credentialId && host.credentialId === hosts[0].credentialId) ? hosts[0].credentialId : null);
 
     addHistoryEntry({
       type: 'command',
       targetHostIds: hosts.map((host) => host.id),
       presetId: preset.id,
+      credentialId: summaryCredentialId,
       status: ok ? 'success' : 'partial',
       summary: `Executed preset ${preset.name} on ${hosts.length} host(s)`,
       details: results,
@@ -264,12 +552,66 @@ function createApp() {
     });
   });
 
+  app.post('/api/terminal/execute', async (req, res) => {
+    const errors = validateTerminalPayload(req.body);
+    if (errors.length) {
+      return res.status(400).json({ errors });
+    }
+
+    const { hostId, credentialId, command } = req.body;
+    const host = getHostById(hostId);
+
+    if (!host) {
+      return res.status(404).json({ error: 'Host not found.' });
+    }
+
+    const effectiveCredentialId = credentialId ?? host.credentialId ?? null;
+    const credential = effectiveCredentialId ? getCredentialById(effectiveCredentialId) : null;
+    if (effectiveCredentialId && !credential) {
+      return res.status(404).json({ error: 'Credential profile not found.' });
+    }
+
+    try {
+      const result = await executeTerminalOnHost(host.address, command, credential);
+      updateHostStatus(host.id, {
+        lastStatus: result.ok ? 'terminal-ok' : 'terminal-failed',
+        lastSeenAt: new Date().toISOString(),
+      });
+
+      addHistoryEntry({
+        type: 'terminal',
+        targetHostIds: [host.id],
+        credentialId: effectiveCredentialId,
+        status: result.ok ? 'success' : 'failed',
+        summary: `Terminal executed on ${host.name}`,
+        details: { hostId: host.id, address: host.address, ...result },
+      });
+
+      return res.json({
+        ok: result.ok,
+        host: { id: host.id, name: host.name, address: host.address },
+        ...result,
+      });
+    } catch (error) {
+      addHistoryEntry({
+        type: 'terminal',
+        targetHostIds: [host.id],
+        credentialId: effectiveCredentialId,
+        status: 'failed',
+        summary: `Terminal failed on ${host.name}`,
+        details: { error: error.message },
+      });
+
+      return res.status(500).json({ error: error.message });
+    }
+  });
+
   app.get('/api/history', (_req, res) => {
     res.json(listHistory());
   });
 
   app.get('*', (_req, res) => {
-    res.sendFile(path.join(process.cwd(), 'public', 'index.html'));
+    res.sendFile(path.join(process.cwd(), 'frontend', 'dist', 'index.html'));
   });
 
   return app;

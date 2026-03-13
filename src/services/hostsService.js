@@ -4,8 +4,19 @@ const { readJson, writeJson } = require('../lib/storage');
 const HOSTS_FILE = 'hosts.json';
 const DEFAULT_HOSTS = [];
 
+function normalizeHost(host) {
+  return {
+    credentialId: null,
+    lastStatus: 'unknown',
+    lastSeenAt: null,
+    notes: '',
+    ...host,
+    credentialId: host.credentialId ?? null,
+  };
+}
+
 function listHosts() {
-  return readJson(HOSTS_FILE, DEFAULT_HOSTS);
+  return readJson(HOSTS_FILE, DEFAULT_HOSTS).map(normalizeHost);
 }
 
 function getHostById(id) {
@@ -20,6 +31,7 @@ function createHost(payload) {
     name: payload.name,
     address: payload.address,
     notes: payload.notes || '',
+    credentialId: payload.credentialId ?? null,
     lastStatus: 'unknown',
     lastSeenAt: null,
     createdAt: timestamp,
@@ -44,6 +56,7 @@ function updateHost(id, payload) {
     name: payload.name,
     address: payload.address,
     notes: payload.notes || '',
+    credentialId: payload.credentialId ?? null,
     updatedAt: new Date().toISOString(),
   };
 

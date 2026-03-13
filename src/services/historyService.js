@@ -17,6 +17,7 @@ function addHistoryEntry(payload) {
     type: payload.type,
     targetHostIds: payload.targetHostIds || [],
     presetId: payload.presetId || null,
+    credentialId: payload.credentialId || null,
     status: payload.status,
     summary: payload.summary,
     details: payload.details || null,
