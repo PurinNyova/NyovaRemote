@@ -2,6 +2,14 @@ import { createSystem, defaultConfig, defineConfig } from '@chakra-ui/react';
 
 const config = defineConfig({
   globalCss: {
+    html: {
+      bg: 'surface.input',
+      color: 'text.primary',
+    },
+    body: {
+      bg: 'surface.input',
+      color: 'text.primary',
+    },
     button: {
       padding: 5,
     },
@@ -30,39 +38,39 @@ const config = defineConfig({
     semanticTokens: {
       colors: {
         surface: {
-          panel: { value: '#1D1921' }, // Main Background
-          input: { value: '#1A1419' }, // Secondary Background
-          dropdown: { value: '#1A1419' }, // Secondary Background
+          panel: { value: { _light: '#ffffff', _dark: '#1D1921' } },
+          input: { value: { _light: '#f4eef7', _dark: '#1A1419' } },
+          dropdown: { value: { _light: '#ffffff', _dark: '#1A1419' } },
         },
         text: {
-          primary: { value: '#D2C7E1' }, // Primary Text
-          muted: { value: '#7A6483' }, // Muted Text
-          mutedLighter: { value: '{colors.gray.500}' }, // Keeping fallback for lighter
-          mutedDarker: { value: '{colors.gray.600}' }, // Keeping fallback for darker
+          primary: { value: { _light: '#231728', _dark: '#D2C7E1' } },
+          muted: { value: { _light: '#715b7a', _dark: '#7A6483' } },
+          mutedLighter: { value: { _light: '#8f7f98', _dark: '#a692b4' } },
+          mutedDarker: { value: { _light: '#5d4c66', _dark: '#66506d' } },
         },
         border: {
-          default: { value: '#7A6483' }, // Using muted text color for borders
-          subtle: { value: 'rgba(122, 100, 131, 0.4)' }, // Muted text color with opacity
+          default: { value: { _light: 'rgba(113, 91, 122, 0.28)', _dark: '#7A6483' } },
+          subtle: { value: { _light: 'rgba(113, 91, 122, 0.18)', _dark: 'rgba(122, 100, 131, 0.4)' } },
         },
         brand: {
-          primary: { value: '#F888B5' }, // Primary Accent (Pink)
-          hover: { value: '#BAA4ED' }, // Secondary Accent (Lavender)
-          transparent: { value: 'rgba(248, 136, 181, 0.1)' }, // Primary Accent with opacity
+          primary: { value: '#F888B5' },
+          hover: { value: '#BAA4ED' },
+          transparent: { value: { _light: 'rgba(248, 136, 181, 0.18)', _dark: 'rgba(248, 136, 181, 0.1)' } },
         },
         status: {
           success: {
-            text: { value: '#96D0BB' }, // Success/Strings (Mint)
-            bg: { value: 'rgba(150, 208, 187, 0.1)' },
-            border: { value: 'rgba(150, 208, 187, 0.3)' },
+            text: { value: { _light: '#1d6b51', _dark: '#96D0BB' } },
+            bg: { value: { _light: 'rgba(150, 208, 187, 0.16)', _dark: 'rgba(150, 208, 187, 0.1)' } },
+            border: { value: { _light: 'rgba(29, 107, 81, 0.22)', _dark: 'rgba(150, 208, 187, 0.3)' } },
           },
           error: {
-            text: { value: '#F85149' }, // Error (Red)
-            bg: { value: 'rgba(248, 81, 73, 0.1)' },
-            border: { value: 'rgba(248, 81, 73, 0.3)' },
+            text: { value: { _light: '#b42318', _dark: '#F85149' } },
+            bg: { value: { _light: 'rgba(248, 81, 73, 0.12)', _dark: 'rgba(248, 81, 73, 0.1)' } },
+            border: { value: { _light: 'rgba(180, 35, 24, 0.22)', _dark: 'rgba(248, 81, 73, 0.3)' } },
           },
         },
         action: {
-          ghostHover: { value: 'rgba(255, 255, 255, 0.05)' },
+          ghostHover: { value: { _light: 'rgba(113, 91, 122, 0.08)', _dark: 'rgba(255, 255, 255, 0.05)' } },
         },
       },
     },

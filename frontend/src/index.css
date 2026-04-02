@@ -1,11 +1,28 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-:root {
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+html.light {
+  color-scheme: light;
+}
+
+html.dark {
   color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--chakra-colors-surface-input);
+  color: var(--chakra-colors-text-primary);
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 body {
@@ -21,10 +38,21 @@ body {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
-::-webkit-scrollbar-thumb {
+html.light ::-webkit-scrollbar-thumb {
+  background: rgba(113, 91, 122, 0.2);
+}
+html.light ::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 91, 122, 0.35);
+}
+html.dark ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.15);
+}
+::-webkit-scrollbar-thumb {
   border-radius: 3px;
 }
-::-webkit-scrollbar-thumb:hover {
+html.dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.25);
+}
+::-webkit-scrollbar-thumb:hover {
+  cursor: pointer;
 }

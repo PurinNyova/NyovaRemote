@@ -1,4 +1,4 @@
-import { Box, Flex, VStack, Text, Icon, Link as ChakraLink } from '@chakra-ui/react';
+import { Box, Flex, VStack, Text, Icon, Link as ChakraLink, Button } from '@chakra-ui/react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import {
   LuLayoutDashboard,
@@ -8,7 +8,10 @@ import {
   LuZap,
   LuTerminal,
   LuHistory,
+  LuMoon,
+  LuSun,
 } from 'react-icons/lu';
+import { useColorMode } from './ColorModeProvider';
 
 const navItems = [
   { to: '/', label: 'Dashboard', icon: LuLayoutDashboard },
@@ -52,6 +55,8 @@ function SidebarLink({ to, label, icon }) {
 }
 
 export default function Layout() {
+  const { colorMode, toggleColorMode } = useColorMode();
+
   return (
     <Flex minH="100vh" bg="surface.input">
       {/* Sidebar */}
@@ -100,6 +105,22 @@ export default function Layout() {
         bg="linear-gradient(180deg, {colors.surface.input} 0%, {colors.surface.dropdown} 100%)"
       >
         <Box p="6" maxW="1400px" mx="auto">
+          <Flex justify="end" mb="6">
+            <Button
+              variant="ghost"
+              color="text.primary"
+              border="1px solid"
+              borderColor="border.default"
+              bg="surface.panel"
+              borderRadius="full"
+              px="4"
+              _hover={{ bg: 'action.ghostHover' }}
+              onClick={toggleColorMode}
+            >
+              <Icon>{colorMode === 'dark' ? <Box as={LuSun} /> : <Box as={LuMoon} />}</Icon>
+              {colorMode === 'dark' ? 'Light mode' : 'Dark mode'}
+            </Button>
+          </Flex>
           <Outlet />
         </Box>
       </Box>

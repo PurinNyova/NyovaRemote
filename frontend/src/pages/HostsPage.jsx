@@ -5,22 +5,27 @@ import {
   Text,
   Heading,
   VStack,
+  HStack,
   Badge,
   Button,
   Input,
   Textarea,
   Icon,
   Spinner,
+  Portal,
   createListCollection,
+  SimpleGrid,
+  InputGroup,
 } from '@chakra-ui/react';
 import {
   SelectRoot,
   SelectTrigger,
+  SelectPositioner,
   SelectContent,
   SelectItem,
   SelectValueText,
 } from '@chakra-ui/react/select';
-import { LuPlus, LuPencil, LuTrash2, LuRadar, LuMonitorDot, LuPower, LuPowerOff } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuTrash2, LuRadar, LuMonitorDot, LuPower, LuPowerOff, LuSearch } from 'react-icons/lu';
 import {
   fetchHosts,
   discoverHosts,
@@ -34,6 +39,7 @@ import {
   shutdownHosts,
   fetchCredentials,
 } from '../api';
+import FormDialog from '../components/FormDialog';
 
 const emptyForm = { name: '', address: '', notes: '', credentialId: '' };
 
@@ -49,6 +55,10 @@ export default function HostsPage() {
   const [editingId, setEditingId] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [actionResult, setActionResult] = useState(null);
+  const [hostsViewMode, setHostsViewMode] = useState('list');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [credentialFilter, setCredentialFilter] = useState('all');
 
   const refresh = useCallback(async () => {
     try {
@@ -77,7 +87,36 @@ export default function HostsPage() {
     items: [{ label: 'None', value: '' }, ...credentials.map((c) => ({ label: `${c.name} (${c.username})`, value: c.id }))],
   });
 
-  const handleSubmit = async () => {
+  const statusFilterCollection = createListCollection({
+    items: [
+      { label: 'All statuses', value: 'all' },
+      { label: 'Online', value: 'online' },
+      { label: 'Offline', value: 'offline' },
+      { label: 'Unknown', value: 'unknown' },
+    ],
+  });
+
+  const credentialFilterCollection = createListCollection({
+    items: [
+      { label: 'All credentials', value: 'all' },
+      { label: 'No credential', value: 'none' },
+      ...credentials.map((credential) => ({ label: credential.name, value: credential.id })),
+    ],
+  });
+
+  const closeForm = useCallback(() => {
+    setShowForm(false);
+    setEditingId(null);
+    setForm(emptyForm);
+  }, []);
+
+  const openCreateForm = () => {
+    setEditingId(null);
+    setForm(emptyForm);
+    setShowForm(true);
+  };
+
+  const handleSubmit = useCallback(async () => {
     const payload = {
       name: form.name,
       address: form.address,
@@ -92,14 +131,12 @@ export default function HostsPage() {
         await createHost(payload);
         setActionResult({ msg: 'Host created', ok: true });
       }
-      setForm(emptyForm);
-      setEditingId(null);
-      setShowForm(false);
+      closeForm();
       refresh();
     } catch (e) {
       setActionResult({ msg: e.message, ok: false });
     }
-  };
+  }, [closeForm, editingId, form.address, form.credentialId, form.name, form.notes, refresh]);
 
   const handleDiscoverHosts = async () => {
     setDiscovering(true);
@@ -271,6 +308,90 @@ export default function HostsPage() {
     return c ? c.name : null;
   };
 
+  const filteredHosts = hosts.filter((host) => {
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    const effectiveStatus = host.lastStatus || 'unknown';
+    const matchesSearch = normalizedQuery.length === 0 || [
+      host.name,
+      host.address,
+      host.notes || '',
+      credentialName(host.credentialId) || '',
+    ].some((value) => value.toLowerCase().includes(normalizedQuery));
+    const matchesStatus = statusFilter === 'all' || effectiveStatus === statusFilter;
+    const matchesCredential = credentialFilter === 'all'
+      || (credentialFilter === 'none' ? !host.credentialId : host.credentialId === credentialFilter);
+
+    return matchesSearch && matchesStatus && matchesCredential;
+  });
+
+  const hasActiveFilters = searchQuery.trim().length > 0 || statusFilter !== 'all' || credentialFilter !== 'all';
+
+  const renderHostCard = (host) => (
+    <Box
+      key={host.id}
+      bg="surface.panel"
+      border="1px solid"
+      borderColor="border.default"
+      borderRadius="2xl"
+      p="5"
+      transition="all 0.2s"
+      _hover={{ borderColor: 'brand.transparent' }}
+      h="full"
+    >
+      <Flex justify="space-between" align="start" mb="3">
+        <Box>
+          <Flex align="center" gap="3">
+            <Text fontSize="lg" fontWeight="600" color="text.primary">{host.name}</Text>
+            <Badge
+              colorPalette={host.lastStatus === 'online' ? 'green' : host.lastStatus === 'offline' ? 'red' : 'gray'}
+              variant="subtle"
+              borderRadius="full"
+              px="2.5"
+              fontSize="xs"
+            >
+              {host.lastStatus || 'unknown'}
+            </Badge>
+          </Flex>
+          <Text fontSize="sm" color="text.mutedLighter" mt="0.5">{host.address}</Text>
+        </Box>
+      </Flex>
+
+      {host.notes && (
+        <Text fontSize="sm" color="text.muted" mb="2">{host.notes}</Text>
+      )}
+
+      <Flex gap="4" mb="3" wrap="wrap">
+        <Text fontSize="xs" color="text.mutedLighter">
+          Credential: {credentialName(host.credentialId) || 'None'}
+        </Text>
+        <Text fontSize="xs" color="text.mutedLighter">
+          Last seen: {host.lastSeenAt ? new Date(host.lastSeenAt).toLocaleString() : 'Never'}
+        </Text>
+      </Flex>
+
+      <Flex gap="2" wrap="wrap">
+        <Button size="sm" variant="ghost" color="text.primary" borderRadius="lg" _hover={{ bg: 'action.ghostHover' }} onClick={() => startEdit(host)}>
+          <Icon><Box as={LuPencil} /></Icon> Edit
+        </Button>
+        <Button size="sm" variant="ghost" color="brand.primary" borderRadius="lg" _hover={{ bg: 'brand.transparent' }} onClick={() => handlePing(host)}>
+          <Icon><Box as={LuRadar} /></Icon> Ping
+        </Button>
+        <Button size="sm" variant="ghost" color="brand.primary" borderRadius="lg" _hover={{ bg: 'brand.transparent' }} onClick={() => handleRdp(host)}>
+          <Icon><Box as={LuMonitorDot} /></Icon> RDP
+        </Button>
+        <Button size="sm" variant="ghost" color="#fb923c" borderRadius="lg" _hover={{ bg: 'rgba(251, 146, 60, 0.1)' }} onClick={() => handleRestart(host)}>
+          <Icon><Box as={LuPower} /></Icon> Restart
+        </Button>
+        <Button size="sm" variant="ghost" color="status.error.text" borderRadius="lg" _hover={{ bg: 'status.error.bg' }} onClick={() => handleShutdown(host)}>
+          <Icon><Box as={LuPowerOff} /></Icon> Shutdown
+        </Button>
+        <Button size="sm" variant="ghost" color="status.error.text" borderRadius="lg" _hover={{ bg: 'status.error.bg' }} onClick={() => handleDelete(host)}>
+          <Icon><Box as={LuTrash2} /></Icon> Delete
+        </Button>
+      </Flex>
+    </Box>
+  );
+
   if (loading) {
     return (
       <Flex justify="center" align="center" minH="60vh">
@@ -305,7 +426,7 @@ export default function HostsPage() {
             fontWeight="600"
             borderRadius="xl"
             _hover={{ bg: 'brand.hover' }}
-            onClick={() => { setShowForm(!showForm); setEditingId(null); setForm(emptyForm); }}
+            onClick={openCreateForm}
           >
             <Icon><Box as={LuPlus} /></Icon>
             Add Host
@@ -326,102 +447,89 @@ export default function HostsPage() {
         </Box>
       )}
 
-      {showForm && (
-        <Box
-          bg="surface.panel"
-          border="1px solid"
-          borderColor="border.default"
-          borderRadius="2xl"
-          p="5"
-        >
-          <Text fontWeight="600" color="text.primary" mb="4">
-            {editingId ? 'Edit Host' : 'Add New Host'}
-          </Text>
-          <VStack gap="3" align="stretch">
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Name</Text>
-              <Input
-                placeholder="Finance PC"
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+      <FormDialog
+        open={showForm}
+        onClose={closeForm}
+        title={editingId ? 'Edit Host' : 'Add New Host'}
+        submitLabel={editingId ? 'Update' : 'Create'}
+        onSubmit={handleSubmit}
+      >
+        <VStack gap="3" align="stretch">
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Name</Text>
+            <Input
+              placeholder="Finance PC"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              bg="surface.input"
+              border="1px solid"
+              borderColor="border.default"
+              borderRadius="xl"
+              color="text.primary"
+              _placeholder={{ color: 'text.mutedDarker' }}
+            />
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Address</Text>
+            <Input
+              placeholder="192.168.1.21 or PC-01"
+              value={form.address}
+              onChange={(e) => setForm({ ...form, address: e.target.value })}
+              bg="surface.input"
+              border="1px solid"
+              borderColor="border.default"
+              borderRadius="xl"
+              color="text.primary"
+              _placeholder={{ color: 'text.mutedDarker' }}
+            />
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Credential Profile</Text>
+            <SelectRoot
+              collection={credCollection}
+              value={[form.credentialId]}
+              onValueChange={(e) => setForm({ ...form, credentialId: e.value[0] || '' })}
+            >
+              <SelectTrigger
                 bg="surface.input"
                 border="1px solid"
                 borderColor="border.default"
                 borderRadius="xl"
                 color="text.primary"
-                _placeholder={{ color: 'text.mutedDarker' }}
-              />
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Address</Text>
-              <Input
-                placeholder="192.168.1.21 or PC-01"
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                bg="surface.input"
-                border="1px solid"
-                borderColor="border.default"
-                borderRadius="xl"
-                color="text.primary"
-                _placeholder={{ color: 'text.mutedDarker' }}
-              />
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Credential Profile</Text>
-              <SelectRoot
-                collection={credCollection}
-                value={[form.credentialId]}
-                onValueChange={(e) => setForm({ ...form, credentialId: e.value[0] || '' })}
               >
-                <SelectTrigger
-                  bg="surface.input"
-                  border="1px solid"
-                  borderColor="border.default"
-                  borderRadius="xl"
-                  color="text.primary"
-                >
-                  <SelectValueText placeholder="None" />
-                </SelectTrigger>
-                <SelectContent bg="surface.dropdown" borderColor="border.default">
-                  {credCollection.items.map((item) => (
-                    <SelectItem
-                      key={item.value}
-                      item={item}
-                      color="text.primary"
-                      _hover={{ bg: 'brand.transparent' }}
-                    >
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </SelectRoot>
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Notes</Text>
-              <Textarea
-                placeholder="Optional notes"
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                bg="surface.input"
-                border="1px solid"
-                borderColor="border.default"
-                borderRadius="xl"
-                color="text.primary"
-                rows={3}
-                _placeholder={{ color: 'text.mutedDarker' }}
-              />
-            </Box>
-            <Flex gap="2">
-              <Button bg="brand.primary" color="black" fontWeight="600" borderRadius="xl" _hover={{ bg: 'brand.hover' }} onClick={handleSubmit}>
-                {editingId ? 'Update' : 'Create'}
-              </Button>
-              <Button variant="ghost" color="text.muted" borderRadius="xl" _hover={{ bg: 'action.ghostHover' }} onClick={() => { setShowForm(false); setEditingId(null); setForm(emptyForm); }}>
-                Cancel
-              </Button>
-            </Flex>
-          </VStack>
-        </Box>
-      )}
+                <SelectValueText placeholder="None" />
+              </SelectTrigger>
+              <SelectContent bg="surface.dropdown" borderColor="border.default">
+                {credCollection.items.map((item) => (
+                  <SelectItem
+                    key={item.value}
+                    item={item}
+                    color="text.primary"
+                    _hover={{ bg: 'brand.transparent' }}
+                  >
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </SelectRoot>
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Notes</Text>
+            <Textarea
+              placeholder="Optional notes"
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              bg="surface.input"
+              border="1px solid"
+              borderColor="border.default"
+              borderRadius="xl"
+              color="text.primary"
+              rows={3}
+              _placeholder={{ color: 'text.mutedDarker' }}
+            />
+          </Box>
+        </VStack>
+      </FormDialog>
 
       <Box
         bg="surface.panel"
@@ -505,77 +613,148 @@ export default function HostsPage() {
         )}
       </Box>
 
+      <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="4">
+        <Flex direction={{ base: 'column', xl: 'row' }} justify="space-between" align={{ base: 'stretch', xl: 'center' }} gap="4">
+          
+          {/* Left Side: Search & Filters */}
+          <Flex direction={{ base: 'column', md: 'row' }} gap="3" flex="1" align={{ base: 'stretch', md: 'center' }}>
+            <InputGroup
+              startElement={<Icon color="text.muted"><Box as={LuSearch} /></Icon>}
+              flex="2" /* 1. Increase flex to claim more of the empty space */
+            >
+              <Input
+                placeholder="Search hosts, addresses, notes, or credentials"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                bg="surface.input"
+                border="1px solid"
+                borderColor="border.default"
+                borderRadius="xl"
+                color="text.primary"
+                _placeholder={{ color: 'text.mutedDarker' }}
+              />
+            </InputGroup>
+
+            <SelectRoot
+              collection={statusFilterCollection}
+              value={[statusFilter]}
+              onValueChange={(details) => setStatusFilter(details.value[0] || 'all')}
+              width={{ base: '100%', md: '190px' }}
+            >
+              <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
+                <SelectValueText placeholder="All statuses" />
+              </SelectTrigger>
+              <Portal>
+                <SelectPositioner>
+                  <SelectContent bg="surface.dropdown" borderColor="border.default">
+                    {statusFilterCollection.items.map((item) => (
+                      <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </SelectPositioner>
+              </Portal>
+            </SelectRoot>
+
+            <SelectRoot
+              collection={credentialFilterCollection}
+              value={[credentialFilter]}
+              onValueChange={(details) => setCredentialFilter(details.value[0] || 'all')}
+              width={{ base: '100%', md: '220px' }}
+            >
+              <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
+                <SelectValueText placeholder="All credentials" />
+              </SelectTrigger>
+              <Portal>
+                <SelectPositioner>
+                  <SelectContent bg="surface.dropdown" borderColor="border.default">
+                    {credentialFilterCollection.items.map((item) => (
+                      <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </SelectPositioner>
+              </Portal>
+            </SelectRoot>
+
+            <Box 
+              minW="108px" 
+              display={{ base: hasActiveFilters ? 'block' : 'none', md: 'block' }}
+            >
+              <Button
+                variant="ghost"
+                borderRadius="xl"
+                width={{ base: '100%', md: 'auto' }}
+                color="text.muted"
+                visibility={hasActiveFilters ? 'visible' : 'hidden'}
+                pointerEvents={hasActiveFilters ? 'auto' : 'none'}
+                _hover={{ bg: 'action.ghostHover', color: 'text.primary' }}
+                onClick={() => {
+                  setSearchQuery('');
+                  setStatusFilter('all');
+                  setCredentialFilter('all');
+                }}
+              >
+                Clear Filters
+              </Button>
+            </Box>
+          </Flex>
+
+          {/* Right Side: Meta Data & View Toggles */}
+          <Flex justify={{ base: 'space-between', xl: 'flex-end' }} align="center" gap="4">
+            <Text fontSize="sm" color="text.muted" whiteSpace="nowrap">
+              Showing {filteredHosts.length} of {hosts.length} hosts
+            </Text>
+            
+            <HStack gap="1" bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" p="1">
+              <Button
+                size="sm"
+                variant={hostsViewMode === 'list' ? 'solid' : 'ghost'}
+                bg={hostsViewMode === 'list' ? 'brand.primary' : 'transparent'}
+                color={hostsViewMode === 'list' ? 'black' : 'text.muted'}
+                borderRadius="lg"
+                _hover={hostsViewMode === 'list' ? { bg: 'brand.hover' } : { bg: 'action.ghostHover', color: 'text.primary' }}
+                onClick={() => setHostsViewMode('list')}
+              >
+                List
+              </Button>
+              <Button
+                size="sm"
+                variant={hostsViewMode === 'grid' ? 'solid' : 'ghost'}
+                bg={hostsViewMode === 'grid' ? 'brand.primary' : 'transparent'}
+                color={hostsViewMode === 'grid' ? 'black' : 'text.muted'}
+                borderRadius="lg"
+                _hover={hostsViewMode === 'grid' ? { bg: 'brand.hover' } : { bg: 'action.ghostHover', color: 'text.primary' }}
+                onClick={() => setHostsViewMode('grid')}
+              >
+                Grid
+              </Button>
+            </HStack>
+          </Flex>
+        </Flex>
+      </Box>
+
       {hosts.length === 0 ? (
         <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="8" textAlign="center">
           <Text color="text.mutedLighter">No hosts added yet. Click "Add Host" to get started.</Text>
         </Box>
+      ) : filteredHosts.length === 0 ? (
+        <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="8" textAlign="center">
+          <Text color="text.primary" fontWeight="600">No hosts match the current search and filters.</Text>
+          <Text color="text.muted" mt="2">Adjust the search query or clear the active filters to see more hosts.</Text>
+        </Box>
       ) : (
-        <VStack align="stretch" gap="3">
-          {hosts.map((host) => (
-            <Box
-              key={host.id}
-              bg="surface.panel"
-              border="1px solid"
-              borderColor="border.default"
-              borderRadius="2xl"
-              p="5"
-              transition="all 0.2s"
-              _hover={{ borderColor: 'brand.transparent' }}
-            >
-              <Flex justify="space-between" align="start" mb="3">
-                <Box>
-                  <Flex align="center" gap="3">
-                    <Text fontSize="lg" fontWeight="600" color="text.primary">{host.name}</Text>
-                    <Badge
-                      colorPalette={host.lastStatus === 'online' ? 'green' : host.lastStatus === 'offline' ? 'red' : 'gray'}
-                      variant="subtle"
-                      borderRadius="full"
-                      px="2.5"
-                      fontSize="xs"
-                    >
-                      {host.lastStatus || 'unknown'}
-                    </Badge>
-                  </Flex>
-                  <Text fontSize="sm" color="text.mutedLighter" mt="0.5">{host.address}</Text>
-                </Box>
-              </Flex>
-
-              {host.notes && (
-                <Text fontSize="sm" color="text.muted" mb="2">{host.notes}</Text>
-              )}
-
-              <Flex gap="4" mb="3" wrap="wrap">
-                <Text fontSize="xs" color="text.mutedLighter">
-                  Credential: {credentialName(host.credentialId) || 'None'}
-                </Text>
-                <Text fontSize="xs" color="text.mutedLighter">
-                  Last seen: {host.lastSeenAt ? new Date(host.lastSeenAt).toLocaleString() : 'Never'}
-                </Text>
-              </Flex>
-
-              <Flex gap="2" wrap="wrap">
-                <Button size="sm" variant="ghost" color="text.primary" borderRadius="lg" _hover={{ bg: 'action.ghostHover' }} onClick={() => startEdit(host)}>
-                  <Icon><Box as={LuPencil} /></Icon> Edit
-                </Button>
-                <Button size="sm" variant="ghost" color="brand.primary" borderRadius="lg" _hover={{ bg: 'brand.transparent' }} onClick={() => handlePing(host)}>
-                  <Icon><Box as={LuRadar} /></Icon> Ping
-                </Button>
-                <Button size="sm" variant="ghost" color="brand.primary" borderRadius="lg" _hover={{ bg: 'brand.transparent' }} onClick={() => handleRdp(host)}>
-                  <Icon><Box as={LuMonitorDot} /></Icon> RDP
-                </Button>
-                <Button size="sm" variant="ghost" color="#fb923c" borderRadius="lg" _hover={{ bg: 'rgba(251, 146, 60, 0.1)' }} onClick={() => handleRestart(host)}>
-                  <Icon><Box as={LuPower} /></Icon> Restart
-                </Button>
-                <Button size="sm" variant="ghost" color="status.error.text" borderRadius="lg" _hover={{ bg: 'status.error.bg' }} onClick={() => handleShutdown(host)}>
-                  <Icon><Box as={LuPowerOff} /></Icon> Shutdown
-                </Button>
-                <Button size="sm" variant="ghost" color="status.error.text" borderRadius="lg" _hover={{ bg: 'status.error.bg' }} onClick={() => handleDelete(host)}>
-                  <Icon><Box as={LuTrash2} /></Icon> Delete
-                </Button>
-              </Flex>
-            </Box>
-          ))}
-        </VStack>
+        hostsViewMode === 'grid' ? (
+          <SimpleGrid columns={{ base: 1, md: 2, xl: 3 }} gap="3">
+            {filteredHosts.map((host) => renderHostCard(host))}
+          </SimpleGrid>
+        ) : (
+          <VStack align="stretch" gap="3">
+            {filteredHosts.map((host) => renderHostCard(host))}
+          </VStack>
+        )
       )}
     </VStack>
   );

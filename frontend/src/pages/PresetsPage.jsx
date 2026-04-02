@@ -14,6 +14,7 @@ import {
 } from '@chakra-ui/react';
 import { LuPlus, LuPencil, LuTrash2 } from 'react-icons/lu';
 import { fetchPresets, createPreset, updatePreset, deletePreset } from '../api';
+import FormDialog from '../components/FormDialog';
 
 const emptyForm = { name: '', description: '', scriptBlock: '' };
 
@@ -37,6 +38,18 @@ export default function PresetsPage() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  const closeForm = useCallback(() => {
+    setForm(emptyForm);
+    setEditingId(null);
+    setShowForm(false);
+  }, []);
+
+  const openCreateForm = () => {
+    setEditingId(null);
+    setForm(emptyForm);
+    setShowForm(true);
+  };
+
   const handleSubmit = async () => {
     try {
       if (editingId) {
@@ -46,9 +59,7 @@ export default function PresetsPage() {
         await createPreset(form);
         setResult({ msg: 'Preset created', ok: true });
       }
-      setForm(emptyForm);
-      setEditingId(null);
-      setShowForm(false);
+      closeForm();
       refresh();
     } catch (e) {
       setResult({ msg: e.message, ok: false });
@@ -84,7 +95,7 @@ export default function PresetsPage() {
           <Text color="text.muted" mt="1">Reusable PowerShell command templates</Text>
         </Box>
         <Button bg="brand.primary" color="black" fontWeight="600" borderRadius="xl" _hover={{ bg: 'brand.hover' }}
-          onClick={() => { setShowForm(!showForm); setEditingId(null); setForm(emptyForm); }}>
+          onClick={openCreateForm}>
           <Icon><Box as={LuPlus} /></Icon>
           Add Preset
         </Button>
@@ -101,39 +112,33 @@ export default function PresetsPage() {
         </Box>
       )}
 
-      {showForm && (
-        <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="5">
-          <Text fontWeight="600" color="text.primary" mb="4">{editingId ? 'Edit Preset' : 'Add New Preset'}</Text>
-          <VStack gap="3" align="stretch">
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Name</Text>
-              <Input placeholder="Restart Spooler" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
-                bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Description</Text>
-              <Input placeholder="Short operational note" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })}
-                bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">ScriptBlock</Text>
-              <Textarea placeholder="Restart-Service -Name Spooler -Force" value={form.scriptBlock}
-                onChange={(e) => setForm({ ...form, scriptBlock: e.target.value })}
-                bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" rows={6}
-                fontFamily="monospace" fontSize="sm" _placeholder={{ color: 'text.mutedDarker' }} />
-            </Box>
-            <Flex gap="2">
-              <Button bg="brand.primary" color="black" fontWeight="600" borderRadius="xl" _hover={{ bg: 'brand.hover' }} onClick={handleSubmit}>
-                {editingId ? 'Update' : 'Create'}
-              </Button>
-              <Button variant="ghost" color="text.muted" borderRadius="xl" _hover={{ bg: 'action.ghostHover' }}
-                onClick={() => { setShowForm(false); setEditingId(null); setForm(emptyForm); }}>
-                Cancel
-              </Button>
-            </Flex>
-          </VStack>
-        </Box>
-      )}
+      <FormDialog
+        open={showForm}
+        onClose={closeForm}
+        title={editingId ? 'Edit Preset' : 'Add New Preset'}
+        submitLabel={editingId ? 'Update' : 'Create'}
+        onSubmit={handleSubmit}
+      >
+        <VStack gap="3" align="stretch">
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Name</Text>
+            <Input placeholder="Restart Spooler" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+              bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Description</Text>
+            <Input placeholder="Short operational note" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })}
+              bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">ScriptBlock</Text>
+            <Textarea placeholder="Restart-Service -Name Spooler -Force" value={form.scriptBlock}
+              onChange={(e) => setForm({ ...form, scriptBlock: e.target.value })}
+              bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" rows={6}
+              fontFamily="monospace" fontSize="sm" _placeholder={{ color: 'text.mutedDarker' }} />
+          </Box>
+        </VStack>
+      </FormDialog>
 
       {presets.length === 0 ? (
         <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="8" textAlign="center">

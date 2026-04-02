@@ -21,6 +21,7 @@ import {
 } from '@chakra-ui/react/select';
 import { LuPlus, LuPencil, LuTrash2 } from 'react-icons/lu';
 import { fetchCredentials, createCredential, updateCredential, deleteCredential } from '../api';
+import FormDialog from '../components/FormDialog';
 
 const AUTH_MODES = ['Default', 'Negotiate', 'Kerberos', 'CredSSP', 'Basic'];
 const emptyForm = { name: '', username: '', password: '', domain: '', authMode: 'Default' };
@@ -49,6 +50,18 @@ export default function CredentialsPage() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  const closeForm = useCallback(() => {
+    setForm(emptyForm);
+    setEditingId(null);
+    setShowForm(false);
+  }, []);
+
+  const openCreateForm = () => {
+    setEditingId(null);
+    setForm(emptyForm);
+    setShowForm(true);
+  };
+
   const handleSubmit = async () => {
     const payload = { ...form };
     try {
@@ -59,9 +72,7 @@ export default function CredentialsPage() {
         await createCredential(payload);
         setResult({ msg: 'Credential created', ok: true });
       }
-      setForm(emptyForm);
-      setEditingId(null);
-      setShowForm(false);
+      closeForm();
       refresh();
     } catch (e) {
       setResult({ msg: e.message, ok: false });
@@ -103,7 +114,7 @@ export default function CredentialsPage() {
           <Text color="text.muted" mt="1">Manage authentication profiles for remote operations</Text>
         </Box>
         <Button bg="brand.primary" color="black" fontWeight="600" borderRadius="xl" _hover={{ bg: 'brand.hover' }}
-          onClick={() => { setShowForm(!showForm); setEditingId(null); setForm(emptyForm); }}
+          onClick={openCreateForm}
         >
           <Icon><Box as={LuPlus} /></Icon>
           Add Credential
@@ -121,55 +132,49 @@ export default function CredentialsPage() {
         </Box>
       )}
 
-      {showForm && (
-        <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="5">
-          <Text fontWeight="600" color="text.primary" mb="4">{editingId ? 'Edit Credential' : 'Add New Credential'}</Text>
-          <VStack gap="3" align="stretch">
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Name</Text>
-              <Input placeholder="Helpdesk Admin" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
-                bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Username</Text>
-              <Input placeholder="administrator" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })}
-                bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Password</Text>
-              <Input type="password" placeholder="Password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })}
-                bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Domain (optional)</Text>
-              <Input placeholder="OFFICE" value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })}
-                bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
-            </Box>
-            <Box>
-              <Text fontSize="sm" color="text.muted" mb="1">Auth Mode</Text>
-              <SelectRoot collection={authCollection} value={[form.authMode]} onValueChange={(e) => setForm({ ...form, authMode: e.value[0] || 'Default' })}>
-                <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
-                  <SelectValueText placeholder="Default" />
-                </SelectTrigger>
-                <SelectContent bg="surface.dropdown" borderColor="border.default">
-                  {authCollection.items.map((item) => (
-                    <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </SelectRoot>
-            </Box>
-            <Flex gap="2">
-              <Button bg="brand.primary" color="black" fontWeight="600" borderRadius="xl" _hover={{ bg: 'brand.hover' }} onClick={handleSubmit}>
-                {editingId ? 'Update' : 'Create'}
-              </Button>
-              <Button variant="ghost" color="text.muted" borderRadius="xl" _hover={{ bg: 'action.ghostHover' }}
-                onClick={() => { setShowForm(false); setEditingId(null); setForm(emptyForm); }}>
-                Cancel
-              </Button>
-            </Flex>
-          </VStack>
-        </Box>
-      )}
+      <FormDialog
+        open={showForm}
+        onClose={closeForm}
+        title={editingId ? 'Edit Credential' : 'Add New Credential'}
+        submitLabel={editingId ? 'Update' : 'Create'}
+        onSubmit={handleSubmit}
+      >
+        <VStack gap="3" align="stretch">
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Name</Text>
+            <Input placeholder="Helpdesk Admin" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
+              bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Username</Text>
+            <Input placeholder="administrator" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })}
+              bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Password</Text>
+            <Input type="password" placeholder="Password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })}
+              bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Domain (optional)</Text>
+            <Input placeholder="OFFICE" value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })}
+              bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary" _placeholder={{ color: 'text.mutedDarker' }} />
+          </Box>
+          <Box>
+            <Text fontSize="sm" color="text.muted" mb="1">Auth Mode</Text>
+            <SelectRoot collection={authCollection} value={[form.authMode]} onValueChange={(e) => setForm({ ...form, authMode: e.value[0] || 'Default' })}>
+              <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
+                <SelectValueText placeholder="Default" />
+              </SelectTrigger>
+              <SelectContent bg="surface.dropdown" borderColor="border.default">
+                {authCollection.items.map((item) => (
+                  <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </SelectRoot>
+          </Box>
+        </VStack>
+      </FormDialog>
 
       {credentials.length === 0 ? (
         <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="8" textAlign="center">
