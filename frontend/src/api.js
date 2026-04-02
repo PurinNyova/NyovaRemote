@@ -20,6 +20,8 @@ async function api(path, options = {}) {
 
 // Hosts
 export const fetchHosts = () => api('/api/hosts');
+export const discoverHosts = () => api('/api/hosts/discover');
+export const importHosts = (hosts) => api('/api/hosts/import', { method: 'POST', body: JSON.stringify({ hosts }) });
 export const createHost = (data) => api('/api/hosts', { method: 'POST', body: JSON.stringify(data) });
 export const updateHost = (id, data) => api(`/api/hosts/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 export const deleteHost = (id) => api(`/api/hosts/${id}`, { method: 'DELETE' });

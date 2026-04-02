@@ -52,6 +52,101 @@ async function pingHost(address) {
   };
 }
 
+function isPrivateIpv4Address(value) {
+  const parts = String(value || '').trim().split('.').map(Number);
+
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+    return false;
+  }
+
+  const [first, second] = parts;
+  return first === 10
+    || (first === 192 && second === 168)
+    || (first === 172 && second >= 16 && second <= 31);
+}
+
+function normalizeDiscoveryPayload(value) {
+  if (!value) {
+    return [];
+  }
+
+  if (Array.isArray(value)) {
+    return value;
+  }
+
+  return [value];
+}
+
+async function discoverHostsOnLan() {
+  const script = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    "$states = @('Reachable', 'Stale', 'Permanent', 'Delay', 'Probe')",
+    "$neighbors = Get-NetNeighbor -AddressFamily IPv4 | Where-Object {",
+    "  $_.IPAddress -and $_.LinkLayerAddress -and",
+    "  $states -contains $_.State -and",
+    "  $_.IPAddress -notlike '127.*' -and",
+    "  $_.IPAddress -notlike '169.254.*' -and",
+    "  ($_.IPAddress -like '10.*' -or $_.IPAddress -like '192.168.*' -or $_.IPAddress -match '^172\\.(1[6-9]|2[0-9]|3[0-1])\\.')",
+    "} | Sort-Object IPAddress -Unique",
+    "$items = foreach ($neighbor in $neighbors) {",
+    "  $resolvedName = $null",
+    "  try {",
+    "    $entry = [System.Net.Dns]::GetHostEntry($neighbor.IPAddress)",
+    "    if ($entry -and $entry.HostName) {",
+    "      $resolvedName = $entry.HostName.Split('.')[0]",
+    "    }",
+    "  } catch { }",
+    "",
+    "  [PSCustomObject]@{",
+    "    name = if ($resolvedName) { $resolvedName } else { $neighbor.IPAddress }",
+    "    address = $neighbor.IPAddress",
+    "    discoverySource = 'neighbor-cache'",
+    "    lastStatus = if ($neighbor.State -eq 'Reachable') { 'online' } else { 'detected' }",
+    "    macAddress = $neighbor.LinkLayerAddress",
+    "  }",
+    "}",
+    "if ($items) { $items | ConvertTo-Json -Depth 3 -Compress } else { '[]' }",
+  ].join('\n');
+
+  const result = await runPowerShell(script);
+
+  if (result.code !== 0) {
+    throw new Error(result.stderr || result.stdout || 'LAN discovery failed.');
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(result.stdout || '[]');
+  } catch (error) {
+    throw new Error('LAN discovery returned invalid data.');
+  }
+
+  const discoveredHosts = normalizeDiscoveryPayload(parsed)
+    .filter((item) => item && item.address && isPrivateIpv4Address(item.address))
+    .map((item) => ({
+      name: String(item.name || item.address).trim(),
+      address: String(item.address).trim(),
+      discoverySource: String(item.discoverySource || 'neighbor-cache').trim(),
+      lastStatus: String(item.lastStatus || 'detected').trim(),
+      macAddress: item.macAddress ? String(item.macAddress).trim() : null,
+    }));
+
+  const dedupedHosts = [];
+  const seenAddresses = new Set();
+
+  for (const host of discoveredHosts) {
+    const key = host.address.toLowerCase();
+    if (seenAddresses.has(key)) {
+      continue;
+    }
+
+    seenAddresses.add(key);
+    dedupedHosts.push(host);
+  }
+
+  return dedupedHosts;
+}
+
 async function launchRdp(address) {
   return new Promise((resolve, reject) => {
     const child = spawn('mstsc.exe', [`/v:${address}`], {
@@ -142,6 +237,7 @@ async function shutdownHost(address, credentialProfile) {
 module.exports = {
   runPowerShell,
   pingHost,
+  discoverHostsOnLan,
   launchRdp,
   executePresetOnHost,
   executeScriptOnHost,

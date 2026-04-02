@@ -7,11 +7,13 @@ const DEFAULT_HOSTS = [];
 function normalizeHost(host) {
   return {
     credentialId: null,
+    discoverySource: null,
     lastStatus: 'unknown',
     lastSeenAt: null,
     notes: '',
     ...host,
     credentialId: host.credentialId ?? null,
+    discoverySource: host.discoverySource ?? null,
   };
 }
 
@@ -31,6 +33,7 @@ function createHost(payload) {
     name: payload.name,
     address: payload.address,
     notes: payload.notes || '',
+    discoverySource: payload.discoverySource ?? null,
     credentialId: payload.credentialId ?? null,
     lastStatus: 'unknown',
     lastSeenAt: null,
@@ -56,6 +59,7 @@ function updateHost(id, payload) {
     name: payload.name,
     address: payload.address,
     notes: payload.notes || '',
+    discoverySource: payload.discoverySource ?? hosts[index].discoverySource ?? null,
     credentialId: payload.credentialId ?? null,
     updatedAt: new Date().toISOString(),
   };
@@ -94,6 +98,15 @@ function deleteHost(id) {
   return true;
 }
 
+function findHostByAddress(address) {
+  const normalizedAddress = String(address || '').trim().toLowerCase();
+  if (!normalizedAddress) {
+    return null;
+  }
+
+  return listHosts().find((host) => String(host.address || '').trim().toLowerCase() === normalizedAddress) || null;
+}
+
 module.exports = {
   listHosts,
   getHostById,
@@ -101,4 +114,5 @@ module.exports = {
   updateHost,
   updateHostStatus,
   deleteHost,
+  findHostByAddress,
 };

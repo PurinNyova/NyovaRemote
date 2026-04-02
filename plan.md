@@ -37,6 +37,7 @@ Build a local, web-based remote management application for office LAN usage that
 3. **Host Inventory Management**
    - Add, edit, delete, and list managed hosts.
    - Accept hostnames like `PC-01`, FQDNs, or IP addresses.
+   - Auto-detect LAN hosts already visible to the admin workstation and allow selective import into inventory.
    - Persist host metadata locally.
    - Show host health fields such as last execution time and last known status.
 
@@ -89,6 +90,8 @@ Planned endpoints:
 - `GET /api/health`
 - `GET /api/hosts`
 - `POST /api/hosts`
+- `GET /api/hosts/discover`
+- `POST /api/hosts/import`
 - `PUT /api/hosts/:id`
 - `DELETE /api/hosts/:id`
 - `POST /api/hosts/:id/ping`
@@ -114,6 +117,7 @@ Planned endpoints:
 - `name`
 - `address`
 - `notes`
+- `discoverySource` (nullable)
 - `credentialId` (nullable)
 - `lastStatus`
 - `lastSeenAt`
@@ -160,6 +164,7 @@ Planned endpoints:
 ### Phase 2: Data and API Foundations
 - Implement JSON-backed storage helpers.
 - Implement CRUD endpoints for hosts.
+- Implement LAN host auto-detection and selective import endpoints.
 - Implement CRUD endpoints for credential profiles.
 - Implement CRUD endpoints for presets.
 - Implement history logging service.
@@ -177,6 +182,7 @@ Planned endpoints:
 ### Phase 4: Web UI
 - Build dashboard layout.
 - Add host management forms.
+- Add host auto-detection panel with scan and import actions.
 - Add credential management forms.
 - Add preset management forms.
 - Add quick launch, power actions, and terminal actions.
@@ -192,6 +198,7 @@ Planned endpoints:
 - PowerShell remoting must already be configured in the office environment.
 - Native RDP launch works on Windows only.
 - Host targeting supports PC names like `PC-01`, DNS names, and IP addresses.
+- Host auto-detection relies on what the local Windows workstation can observe on the LAN, primarily via the local neighbor cache and reverse DNS where available.
 - For v1, credentials can be stored locally for convenience, but should be upgraded later to DPAPI or Windows Credential Manager.
 - Remote terminal is powerful and should be treated as an advanced admin-only tool.
 - If future hardening is needed, add authentication, RBAC, encrypted storage, secret vault integration, and HTTPS.
@@ -208,6 +215,7 @@ Planned endpoints:
 - [`plan.md`](plan.md) exists and reflects the agreed scope.
 - App can run locally and serve a web dashboard.
 - Hosts, credentials, and presets can be managed through the API and UI.
+- LAN host auto-detection can scan visible hosts and selectively import them into inventory.
 - RDP launch, ping, restart, shutdown, preset execution, and terminal endpoints function with validation.
 - Hostnames like `PC-01` are supported as normal targets.
 - History is recorded for remote actions.

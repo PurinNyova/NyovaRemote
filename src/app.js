@@ -8,6 +8,7 @@ const {
   updateHost,
   updateHostStatus,
   deleteHost,
+  findHostByAddress,
 } = require('./services/hostsService');
 const {
   listPresets,
@@ -26,6 +27,7 @@ const {
 } = require('./services/credentialsService');
 const {
   pingHost,
+  discoverHostsOnLan,
   launchRdp,
   executeScriptOnHost,
   restartHost,
@@ -34,6 +36,7 @@ const {
 } = require('./services/remoteService');
 const {
   validateHostPayload,
+  validateHostImportPayload,
   validatePresetPayload,
   validateCredentialPayload,
   validateTerminalPayload,
@@ -55,6 +58,30 @@ function createApp() {
 
   app.get('/api/hosts', (_req, res) => {
     res.json(listHosts());
+  });
+
+  app.get('/api/hosts/discover', async (_req, res) => {
+    try {
+      const existingHosts = listHosts();
+      const existingAddresses = new Map(
+        existingHosts.map((host) => [String(host.address || '').trim().toLowerCase(), host]),
+      );
+
+      const discoveredHosts = await discoverHostsOnLan();
+      const response = discoveredHosts.map((host) => {
+        const existingHost = existingAddresses.get(host.address.toLowerCase()) || null;
+
+        return {
+          ...host,
+          isKnown: Boolean(existingHost),
+          existingHostId: existingHost ? existingHost.id : null,
+        };
+      });
+
+      return res.json({ hosts: response });
+    } catch (error) {
+      return res.status(500).json({ error: error.message });
+    }
   });
 
   app.post('/api/hosts', (req, res) => {
@@ -79,6 +106,72 @@ function createApp() {
     });
 
     return res.status(201).json(host);
+  });
+
+  app.post('/api/hosts/import', (req, res) => {
+    const errors = validateHostImportPayload(req.body);
+    if (errors.length) {
+      return res.status(400).json({ errors });
+    }
+
+    const imported = [];
+    const skipped = [];
+    const seenAddresses = new Set();
+
+    for (const item of req.body.hosts) {
+      const credentialId = item.credentialId ?? null;
+      const normalizedAddress = item.address.trim().toLowerCase();
+
+      if (seenAddresses.has(normalizedAddress)) {
+        skipped.push({
+          name: item.name.trim(),
+          address: item.address.trim(),
+          reason: 'Duplicate host in import payload.',
+        });
+        continue;
+      }
+
+      seenAddresses.add(normalizedAddress);
+
+      if (credentialId) {
+        const credential = getCredentialById(credentialId);
+        if (!credential) {
+          skipped.push({
+            name: item.name.trim(),
+            address: item.address.trim(),
+            reason: 'Credential profile not found.',
+          });
+          continue;
+        }
+      }
+
+      if (findHostByAddress(item.address)) {
+        skipped.push({
+          name: item.name.trim(),
+          address: item.address.trim(),
+          reason: 'Host already exists.',
+        });
+        continue;
+      }
+
+      imported.push(createHost({
+        name: item.name.trim(),
+        address: item.address.trim(),
+        notes: (item.notes || '').trim(),
+        discoverySource: item.discoverySource ? String(item.discoverySource).trim() : null,
+        credentialId,
+      }));
+    }
+
+    return res.status(201).json({
+      imported,
+      skipped,
+      summary: {
+        requested: req.body.hosts.length,
+        imported: imported.length,
+        skipped: skipped.length,
+      },
+    });
   });
 
   app.put('/api/hosts/:id', (req, res) => {

@@ -72,6 +72,81 @@ test('host creation accepts Windows hostnames like PC-01', async () => {
   assert.equal(createResponse.body.address, 'PC-01');
 });
 
+test('host discovery returns candidates and flags known hosts', async () => {
+  const remoteService = require('../src/services/remoteService');
+  const originalDiscoverHostsOnLan = remoteService.discoverHostsOnLan;
+  remoteService.discoverHostsOnLan = async () => ([
+    {
+      name: 'PC-01',
+      address: '192.168.1.10',
+      discoverySource: 'neighbor-cache',
+      lastStatus: 'online',
+      macAddress: 'AA-BB-CC-DD-EE-FF',
+    },
+    {
+      name: 'PC-02',
+      address: '192.168.1.11',
+      discoverySource: 'neighbor-cache',
+      lastStatus: 'detected',
+      macAddress: 'AA-BB-CC-DD-EE-00',
+    },
+  ]);
+
+  try {
+    const { createApp } = require('../src/app');
+    const app = createApp();
+
+    await request(app)
+      .post('/api/hosts')
+      .send({ name: 'Office-01', address: '192.168.1.10', notes: 'Known host' });
+
+    const response = await request(app).get('/api/hosts/discover');
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.hosts.length, 2);
+    assert.equal(response.body.hosts[0].isKnown, true);
+    assert.equal(response.body.hosts[1].isKnown, false);
+  } finally {
+    remoteService.discoverHostsOnLan = originalDiscoverHostsOnLan;
+  }
+});
+
+test('host import creates new hosts and skips duplicates', async () => {
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  await request(app)
+    .post('/api/hosts')
+    .send({ name: 'Office-01', address: '192.168.1.10', notes: 'Known host' });
+
+  const response = await request(app)
+    .post('/api/hosts/import')
+    .send({
+      hosts: [
+        {
+          name: 'Office-01 Duplicate',
+          address: '192.168.1.10',
+          notes: 'Duplicate',
+          discoverySource: 'neighbor-cache',
+        },
+        {
+          name: 'Office-02',
+          address: '192.168.1.11',
+          notes: 'Imported',
+          discoverySource: 'neighbor-cache',
+        },
+      ],
+    });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.summary.requested, 2);
+  assert.equal(response.body.summary.imported, 1);
+  assert.equal(response.body.summary.skipped, 1);
+  assert.equal(response.body.imported[0].address, '192.168.1.11');
+  assert.equal(response.body.imported[0].discoverySource, 'neighbor-cache');
+  assert.equal(response.body.skipped[0].reason, 'Host already exists.');
+});
+
 test('credential CRUD endpoints work end-to-end', async () => {
   const { createApp } = require('../src/app');
   const app = createApp();

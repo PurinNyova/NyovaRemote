@@ -23,6 +23,8 @@ import {
 import { LuPlus, LuPencil, LuTrash2, LuRadar, LuMonitorDot, LuPower, LuPowerOff } from 'react-icons/lu';
 import {
   fetchHosts,
+  discoverHosts,
+  importHosts,
   createHost,
   updateHost,
   deleteHost,
@@ -39,6 +41,10 @@ export default function HostsPage() {
   const [hosts, setHosts] = useState([]);
   const [credentials, setCredentials] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [discovering, setDiscovering] = useState(false);
+  const [importingAll, setImportingAll] = useState(false);
+  const [discoveredHosts, setDiscoveredHosts] = useState([]);
+  const [importingAddress, setImportingAddress] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
   const [showForm, setShowForm] = useState(false);
@@ -57,6 +63,15 @@ export default function HostsPage() {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  const markDiscoveredAsKnown = useCallback((addresses) => {
+    const knownAddresses = new Set(addresses.map((item) => item.toLowerCase()));
+    setDiscoveredHosts((current) => current.map((host) => (
+      knownAddresses.has(host.address.toLowerCase())
+        ? { ...host, isKnown: true }
+        : host
+    )));
+  }, []);
 
   const credCollection = createListCollection({
     items: [{ label: 'None', value: '' }, ...credentials.map((c) => ({ label: `${c.name} (${c.username})`, value: c.id }))],
@@ -83,6 +98,76 @@ export default function HostsPage() {
       refresh();
     } catch (e) {
       setActionResult({ msg: e.message, ok: false });
+    }
+  };
+
+  const handleDiscoverHosts = async () => {
+    setDiscovering(true);
+    try {
+      const result = await discoverHosts();
+      const items = result.hosts || [];
+      setDiscoveredHosts(items);
+      setActionResult({
+        msg: items.length ? `Detected ${items.length} LAN host candidate${items.length === 1 ? '' : 's'}.` : 'No LAN host candidates were detected.',
+        ok: true,
+      });
+    } catch (e) {
+      setActionResult({ msg: e.message, ok: false });
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const buildImportPayload = (items) => items.map((host) => ({
+    name: host.name,
+    address: host.address,
+    notes: host.notes || `Auto-detected from LAN scan (${host.discoverySource || 'network scan'})`,
+    discoverySource: host.discoverySource || 'neighbor-cache',
+  }));
+
+  const handleImportDiscoveredHost = async (host) => {
+    setImportingAddress(host.address);
+    try {
+      const result = await importHosts(buildImportPayload([host]));
+      if (result.imported.length > 0) {
+        markDiscoveredAsKnown([host.address]);
+        setActionResult({ msg: `Imported ${host.name}`, ok: true });
+        await refresh();
+        return;
+      }
+
+      const reason = result.skipped[0]?.reason || 'Import skipped.';
+      setActionResult({ msg: `${host.name}: ${reason}`, ok: false });
+    } catch (e) {
+      setActionResult({ msg: e.message, ok: false });
+    } finally {
+      setImportingAddress(null);
+    }
+  };
+
+  const handleImportAllDiscoveredHosts = async () => {
+    const pendingHosts = discoveredHosts.filter((host) => !host.isKnown);
+    if (pendingHosts.length === 0) {
+      setActionResult({ msg: 'No new discovered hosts to import.', ok: false });
+      return;
+    }
+
+    setImportingAll(true);
+    try {
+      const result = await importHosts(buildImportPayload(pendingHosts));
+      if (result.imported.length > 0) {
+        markDiscoveredAsKnown(result.imported.map((host) => host.address));
+      }
+
+      setActionResult({
+        msg: `Imported ${result.summary.imported} host${result.summary.imported === 1 ? '' : 's'}${result.summary.skipped ? `, skipped ${result.summary.skipped}` : ''}.`,
+        ok: result.summary.imported > 0,
+      });
+      await refresh();
+    } catch (e) {
+      setActionResult({ msg: e.message, ok: false });
+    } finally {
+      setImportingAll(false);
     }
   };
 
@@ -202,6 +287,9 @@ export default function HostsPage() {
           <Text color="text.muted" mt="1">Manage your remote hosts</Text>
         </Box>
         <Flex gap="3" align="center" wrap="wrap">
+          <Button variant="ghost" color="brand.primary" borderRadius="xl" _hover={{ bg: 'brand.transparent' }} onClick={handleDiscoverHosts} loading={discovering}>
+            <Icon><Box as={LuRadar} /></Icon> Scan LAN
+          </Button>
           <Button variant="ghost" color="brand.primary" borderRadius="xl" _hover={{ bg: 'brand.transparent' }} onClick={handlePingAll} disabled={hosts.length === 0}>
             <Icon><Box as={LuRadar} /></Icon> Ping All
           </Button>
@@ -334,6 +422,88 @@ export default function HostsPage() {
           </VStack>
         </Box>
       )}
+
+      <Box
+        bg="surface.panel"
+        border="1px solid"
+        borderColor="border.default"
+        borderRadius="2xl"
+        p="5"
+      >
+        <Flex justify="space-between" align="start" gap="4" wrap="wrap" mb="4">
+          <Box>
+            <Text fontWeight="600" color="text.primary">LAN Host Detection</Text>
+            <Text fontSize="sm" color="text.muted" mt="1">
+              Scans Windows neighbor cache entries visible from this workstation and lets you import new hosts.
+            </Text>
+          </Box>
+          <Flex gap="2" wrap="wrap">
+            <Button variant="ghost" color="brand.primary" borderRadius="xl" _hover={{ bg: 'brand.transparent' }} onClick={handleDiscoverHosts} loading={discovering}>
+              Refresh Scan
+            </Button>
+            <Button
+              bg="brand.primary"
+              color="black"
+              fontWeight="600"
+              borderRadius="xl"
+              _hover={{ bg: 'brand.hover' }}
+              onClick={handleImportAllDiscoveredHosts}
+              loading={importingAll}
+              disabled={!discoveredHosts.some((host) => !host.isKnown)}
+            >
+              Import New Hosts
+            </Button>
+          </Flex>
+        </Flex>
+
+        {discoveredHosts.length === 0 ? (
+          <Text fontSize="sm" color="text.mutedLighter">Run a LAN scan to detect host candidates from the local network cache.</Text>
+        ) : (
+          <VStack align="stretch" gap="3">
+            {discoveredHosts.map((host) => (
+              <Box
+                key={host.address}
+                bg="surface.input"
+                border="1px solid"
+                borderColor="border.default"
+                borderRadius="xl"
+                p="4"
+              >
+                <Flex justify="space-between" align="start" gap="4" wrap="wrap">
+                  <Box>
+                    <Flex align="center" gap="2" wrap="wrap">
+                      <Text fontWeight="600" color="text.primary">{host.name}</Text>
+                      <Badge variant="subtle" borderRadius="full" px="2.5" fontSize="xs" colorPalette={host.isKnown ? 'gray' : 'green'}>
+                        {host.isKnown ? 'already added' : 'new'}
+                      </Badge>
+                      <Badge variant="outline" borderRadius="full" px="2.5" fontSize="xs" colorPalette={host.lastStatus === 'online' ? 'green' : 'gray'}>
+                        {host.lastStatus}
+                      </Badge>
+                    </Flex>
+                    <Text fontSize="sm" color="text.mutedLighter" mt="1">{host.address}</Text>
+                    <Text fontSize="xs" color="text.muted" mt="1">
+                      Source: {host.discoverySource || 'network scan'}{host.macAddress ? ` • MAC ${host.macAddress}` : ''}
+                    </Text>
+                  </Box>
+                  <Button
+                    size="sm"
+                    bg={host.isKnown ? 'action.ghostHover' : 'brand.primary'}
+                    color={host.isKnown ? 'text.muted' : 'black'}
+                    fontWeight="600"
+                    borderRadius="lg"
+                    _hover={host.isKnown ? { bg: 'action.ghostHover' } : { bg: 'brand.hover' }}
+                    onClick={() => handleImportDiscoveredHost(host)}
+                    loading={importingAddress === host.address}
+                    disabled={host.isKnown}
+                  >
+                    {host.isKnown ? 'Imported' : 'Import'}
+                  </Button>
+                </Flex>
+              </Box>
+            ))}
+          </VStack>
+        )}
+      </Box>
 
       {hosts.length === 0 ? (
         <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="8" textAlign="center">

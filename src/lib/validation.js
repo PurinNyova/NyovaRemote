@@ -143,9 +143,31 @@ function validateTerminalPayload(payload) {
   return errors;
 }
 
+function validateHostImportPayload(payload) {
+  if (!payload || typeof payload !== 'object') {
+    return ['Payload must be an object.'];
+  }
+
+  if (!Array.isArray(payload.hosts) || payload.hosts.length === 0) {
+    return ['hosts must be a non-empty array.'];
+  }
+
+  const errors = [];
+
+  payload.hosts.forEach((host, index) => {
+    const hostErrors = validateHostPayload(host);
+    hostErrors.forEach((error) => {
+      errors.push(`hosts[${index}]: ${error}`);
+    });
+  });
+
+  return errors;
+}
+
 module.exports = {
   validateHostPayload,
   validatePresetPayload,
   validateCredentialPayload,
   validateTerminalPayload,
+  validateHostImportPayload,
 };
