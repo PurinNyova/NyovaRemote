@@ -1,4 +1,5 @@
 import { Box, Flex, VStack, Text, Icon, Link as ChakraLink, Button } from '@chakra-ui/react';
+import { useState } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import {
   LuLayoutDashboard,
@@ -10,6 +11,8 @@ import {
   LuHistory,
   LuMoon,
   LuSun,
+  LuPanelLeftClose,
+  LuPanelLeftOpen,
 } from 'react-icons/lu';
 import { useColorMode } from './ColorModeProvider';
 
@@ -23,18 +26,20 @@ const navItems = [
   { to: '/history', label: 'History', icon: LuHistory },
 ];
 
-function SidebarLink({ to, label, icon }) {
+function SidebarLink({ to, label, icon, collapsed }) {
   const location = useLocation();
   const isActive = to === '/' ? location.pathname === '/' : location.pathname.startsWith(to);
 
   return (
     <ChakraLink asChild>
-      <NavLink to={to} style={{ textDecoration: 'none' }}>
+      <NavLink to={to} style={{ textDecoration: 'none' }} title={label}>
         <Flex
           align="center"
           gap="3"
-          px="4"
-          py="2.5"
+          justify={collapsed ? 'center' : 'flex-start'}
+          px={collapsed ? '3' : '4'}
+          h="12"
+          w="full"
           borderRadius="xl"
           fontWeight="500"
           fontSize="sm"
@@ -46,8 +51,8 @@ function SidebarLink({ to, label, icon }) {
             color: isActive ? 'brand.primary' : 'text.primary',
           }}
         >
-          <Icon fontSize="lg">{icon && <Box as={icon} />}</Icon>
-          <Text>{label}</Text>
+          <Icon as={icon} boxSize="5" flexShrink="0" />
+          {!collapsed && <Text>{label}</Text>}
         </Flex>
       </NavLink>
     </ChakraLink>
@@ -56,13 +61,15 @@ function SidebarLink({ to, label, icon }) {
 
 export default function Layout() {
   const { colorMode, toggleColorMode } = useColorMode();
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const sidebarWidth = isSidebarCollapsed ? '88px' : '240px';
 
   return (
     <Flex minH="100vh" bg="surface.input">
       {/* Sidebar */}
       <Box
         as="nav"
-        w="240px"
+        w={sidebarWidth}
         minH="100vh"
         bg="surface.panel"
         borderRight="1px solid"
@@ -73,36 +80,59 @@ export default function Layout() {
         bottom="0"
         overflowY="auto"
         zIndex="10"
+        transition="width 0.2s"
       >
-        <Box p="6" pb="4">
-          <Text
-            fontSize="xs"
-            fontWeight="600"
-            textTransform="uppercase"
-            letterSpacing="0.12em"
-            color="brand.primary"
-            mb="1"
-          >
-            LAN Remote Management
-          </Text>
-          <Text fontSize="xl" fontWeight="700" color="text.primary">
-            NyovaRemote
-          </Text>
+        <Box p="4" pb="4">
+          <Flex align="start" justify="space-between" gap="3">
+            <Box display={isSidebarCollapsed ? 'none' : 'block'}>
+              <Text
+                fontSize="xs"
+                fontWeight="600"
+                textTransform="uppercase"
+                letterSpacing="0.12em"
+                color="brand.primary"
+                mb="1"
+              >
+                LAN Remote Management
+              </Text>
+              <Text fontSize="xl" fontWeight="700" color="text.primary">
+                NyovaRemote
+              </Text>
+            </Box>
+
+            <Button
+              aria-label={isSidebarCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+              variant="ghost"
+              color="text.primary"
+              border="1px solid"
+              borderColor="border.default"
+              bg="surface.panel"
+              borderRadius="full"
+              minW="10"
+              h="10"
+              px="0"
+              _hover={{ bg: 'action.ghostHover' }}
+              onClick={() => setIsSidebarCollapsed((current) => !current)}
+            >
+              <Icon as={isSidebarCollapsed ? LuPanelLeftOpen : LuPanelLeftClose} boxSize="5" />
+            </Button>
+          </Flex>
         </Box>
 
         <VStack align="stretch" px="3" gap="1" pb="6">
           {navItems.map((item) => (
-            <SidebarLink key={item.to} {...item} />
+            <SidebarLink key={item.to} {...item} collapsed={isSidebarCollapsed} />
           ))}
         </VStack>
       </Box>
 
       {/* Main Content */}
       <Box
-        ml="240px"
+        ml={sidebarWidth}
         flex="1"
         minH="100vh"
         bg="linear-gradient(180deg, {colors.surface.input} 0%, {colors.surface.dropdown} 100%)"
+        transition="margin-left 0.2s"
       >
         <Box p="6" maxW="1400px" mx="auto">
           <Flex justify="end" mb="6">
@@ -117,7 +147,7 @@ export default function Layout() {
               _hover={{ bg: 'action.ghostHover' }}
               onClick={toggleColorMode}
             >
-              <Icon>{colorMode === 'dark' ? <Box as={LuSun} /> : <Box as={LuMoon} />}</Icon>
+              <Icon as={colorMode === 'dark' ? LuSun : LuMoon} boxSize="5" />
               {colorMode === 'dark' ? 'Light mode' : 'Dark mode'}
             </Button>
           </Flex>
