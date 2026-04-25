@@ -1,0 +1,1 @@
+powershell .\windows7-compat.ps1
