@@ -99,6 +99,7 @@ async function discoverHostsOnLan() {
     "",
     "  [PSCustomObject]@{",
     "    name = if ($resolvedName) { $resolvedName } else { $neighbor.IPAddress }",
+    "    hostname = $resolvedName",
     "    address = $neighbor.IPAddress",
     "    discoverySource = 'neighbor-cache'",
     "    lastStatus = if ($neighbor.State -eq 'Reachable') { 'online' } else { 'detected' }",
@@ -126,6 +127,7 @@ async function discoverHostsOnLan() {
     .map((item) => ({
       name: String(item.name || item.address).trim(),
       address: String(item.address).trim(),
+      hostname: item.hostname ? String(item.hostname).trim() : null,
       discoverySource: String(item.discoverySource || 'neighbor-cache').trim(),
       lastStatus: String(item.lastStatus || 'detected').trim(),
       macAddress: item.macAddress ? String(item.macAddress).trim() : null,

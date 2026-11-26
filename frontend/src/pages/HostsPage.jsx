@@ -77,7 +77,7 @@ export default function HostsPage() {
   const markDiscoveredAsKnown = useCallback((addresses) => {
     const knownAddresses = new Set(addresses.map((item) => item.toLowerCase()));
     setDiscoveredHosts((current) => current.map((host) => (
-      knownAddresses.has(host.address.toLowerCase())
+      knownAddresses.has(host.address.toLowerCase()) || (host.hostname && knownAddresses.has(host.hostname.toLowerCase()))
         ? { ...host, isKnown: true }
         : host
     )));
@@ -157,8 +157,9 @@ export default function HostsPage() {
 
   const buildImportPayload = (items) => items.map((host) => ({
     name: host.name,
-    address: host.address,
-    notes: host.notes || `Auto-detected from LAN scan (${host.discoverySource || 'network scan'})`,
+    // Prefer the resolved hostname so the host survives DHCP IP changes.
+    address: host.hostname || host.address,
+    notes: host.notes || `Auto-detected from LAN scan (${host.discoverySource || 'network scan'}, last IP ${host.address})`,
     discoverySource: host.discoverySource || 'neighbor-cache',
   }));
 
@@ -588,7 +589,9 @@ export default function HostsPage() {
                         {host.lastStatus}
                       </Badge>
                     </Flex>
-                    <Text fontSize="sm" color="text.mutedLighter" mt="1">{host.address}</Text>
+                    <Text fontSize="sm" color="text.mutedLighter" mt="1">
+                      {host.hostname ? `${host.hostname} (${host.address})` : `${host.address} • no hostname resolved, will import by IP`}
+                    </Text>
                     <Text fontSize="xs" color="text.muted" mt="1">
                       Source: {host.discoverySource || 'network scan'}{host.macAddress ? ` • MAC ${host.macAddress}` : ''}
                     </Text>

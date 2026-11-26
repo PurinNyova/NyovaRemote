@@ -90,6 +90,14 @@ test('host discovery returns candidates and flags known hosts', async () => {
       lastStatus: 'detected',
       macAddress: 'AA-BB-CC-DD-EE-00',
     },
+    {
+      name: 'PC-03',
+      hostname: 'PC-03',
+      address: '192.168.1.99',
+      discoverySource: 'neighbor-cache',
+      lastStatus: 'online',
+      macAddress: 'AA-BB-CC-DD-EE-11',
+    },
   ]);
 
   try {
@@ -99,13 +107,17 @@ test('host discovery returns candidates and flags known hosts', async () => {
     await request(app)
       .post('/api/hosts')
       .send({ name: 'Office-01', address: '192.168.1.10', notes: 'Known host' });
+    await request(app)
+      .post('/api/hosts')
+      .send({ name: 'Office-03', address: 'pc-03', notes: 'Known by hostname' });
 
     const response = await request(app).get('/api/hosts/discover');
 
     assert.equal(response.status, 200);
-    assert.equal(response.body.hosts.length, 2);
+    assert.equal(response.body.hosts.length, 3);
     assert.equal(response.body.hosts[0].isKnown, true);
     assert.equal(response.body.hosts[1].isKnown, false);
+    assert.equal(response.body.hosts[2].isKnown, true);
   } finally {
     remoteService.discoverHostsOnLan = originalDiscoverHostsOnLan;
   }

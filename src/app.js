@@ -99,7 +99,9 @@ function createApp() {
 
       const discoveredHosts = await discoverHostsOnLan();
       const response = discoveredHosts.map((host) => {
-        const existingHost = existingAddresses.get(host.address.toLowerCase()) || null;
+        const existingHost = existingAddresses.get(host.address.toLowerCase())
+          || (host.hostname && existingAddresses.get(host.hostname.toLowerCase()))
+          || null;
 
         return {
           ...host,
