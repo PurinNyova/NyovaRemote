@@ -15,6 +15,7 @@ import {
 import {
   SelectRoot,
   SelectTrigger,
+  SelectPositioner,
   SelectContent,
   SelectItem,
   SelectValueText,
@@ -166,11 +167,13 @@ export default function CredentialsPage() {
               <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
                 <SelectValueText placeholder="Default" />
               </SelectTrigger>
-              <SelectContent bg="surface.dropdown" borderColor="border.default">
-                {authCollection.items.map((item) => (
-                  <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
-                ))}
-              </SelectContent>
+              <SelectPositioner>
+                <SelectContent bg="surface.dropdown" borderColor="border.default">
+                  {authCollection.items.map((item) => (
+                    <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </SelectPositioner>
             </SelectRoot>
           </Box>
         </VStack>

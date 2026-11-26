@@ -16,6 +16,7 @@ import {
   createListCollection,
   SimpleGrid,
   InputGroup,
+  Checkbox,
 } from '@chakra-ui/react';
 import {
   SelectRoot,
@@ -51,6 +52,7 @@ export default function HostsPage() {
   const [importingAll, setImportingAll] = useState(false);
   const [discoveredHosts, setDiscoveredHosts] = useState([]);
   const [importingAddress, setImportingAddress] = useState(null);
+  const [importCredentialId, setImportCredentialId] = useState('');
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
   const [showForm, setShowForm] = useState(false);
@@ -59,6 +61,7 @@ export default function HostsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [credentialFilter, setCredentialFilter] = useState('all');
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
 
   const refresh = useCallback(async () => {
     try {
@@ -161,6 +164,7 @@ export default function HostsPage() {
     address: host.hostname || host.address,
     notes: host.notes || `Auto-detected from LAN scan (${host.discoverySource || 'network scan'}, last IP ${host.address})`,
     discoverySource: host.discoverySource || 'neighbor-cache',
+    credentialId: importCredentialId || null,
   }));
 
   const handleImportDiscoveredHost = async (host) => {
@@ -267,13 +271,19 @@ export default function HostsPage() {
     }
   };
 
+  // Bulk buttons act on checked hosts when any are checked, otherwise on every host.
+  const selectedHosts = hosts.filter((h) => selectedIds.has(h.id));
+  const targetHosts = selectedHosts.length ? selectedHosts : hosts;
+  const targetLabel = selectedHosts.length ? `${selectedHosts.length} selected host(s)` : `all ${hosts.length} hosts`;
+  const bulkSuffix = selectedHosts.length ? `Selected (${selectedHosts.length})` : 'All';
+
   const handlePingAll = async () => {
-    if (!hosts.length) return;
-    setActionResult({ msg: 'Pinging all hosts...', ok: true });
+    if (!targetHosts.length) return;
+    setActionResult({ msg: `Pinging ${targetLabel}...`, ok: true });
     try {
-      const results = await Promise.allSettled(hosts.map(h => pingHost(h.id)));
+      const results = await Promise.allSettled(targetHosts.map(h => pingHost(h.id)));
       const successCount = results.filter(r => r.status === 'fulfilled' && r.value.ok).length;
-      setActionResult({ msg: `Pinged ${hosts.length} hosts. ${successCount} successful.`, ok: true });
+      setActionResult({ msg: `Pinged ${targetLabel}. ${successCount} successful.`, ok: true });
       refresh();
     } catch (e) {
       setActionResult({ msg: e.message, ok: false });
@@ -281,11 +291,11 @@ export default function HostsPage() {
   };
 
   const handleRestartAll = async () => {
-    if (!hosts.length) return;
-    if (!confirm(`Restart all ${hosts.length} hosts?`)) return;
+    if (!targetHosts.length) return;
+    if (!confirm(`Restart ${targetLabel}?`)) return;
     try {
-      await restartHosts(hosts.map(h => h.id));
-      setActionResult({ msg: `Restart sent to all ${hosts.length} hosts`, ok: true });
+      await restartHosts(targetHosts.map(h => h.id));
+      setActionResult({ msg: `Restart sent to ${targetLabel}`, ok: true });
       refresh();
     } catch (e) {
       setActionResult({ msg: e.message, ok: false });
@@ -293,15 +303,36 @@ export default function HostsPage() {
   };
 
   const handleShutdownAll = async () => {
-    if (!hosts.length) return;
-    if (!confirm(`Shutdown all ${hosts.length} hosts?`)) return;
+    if (!targetHosts.length) return;
+    if (!confirm(`Shutdown ${targetLabel}?`)) return;
     try {
-      await shutdownHosts(hosts.map(h => h.id));
-      setActionResult({ msg: `Shutdown sent to all ${hosts.length} hosts`, ok: true });
+      await shutdownHosts(targetHosts.map(h => h.id));
+      setActionResult({ msg: `Shutdown sent to ${targetLabel}`, ok: true });
       refresh();
     } catch (e) {
       setActionResult({ msg: e.message, ok: false });
     }
+  };
+
+  const handleDeleteAll = async () => {
+    if (!targetHosts.length) return;
+    if (!confirm(`Delete ${targetLabel}? This cannot be undone.`)) return;
+    const results = await Promise.allSettled(targetHosts.map(h => deleteHost(h.id)));
+    const failed = results.filter(r => r.status === 'rejected').length;
+    setActionResult({
+      msg: `Deleted ${results.length - failed} host(s)${failed ? `, ${failed} failed` : ''}.`,
+      ok: failed === 0,
+    });
+    setSelectedIds(new Set());
+    refresh();
+  };
+
+  const toggleSelected = (id, checked) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (checked) next.add(id); else next.delete(id);
+      return next;
+    });
   };
 
   const credentialName = (id) => {
@@ -342,6 +373,14 @@ export default function HostsPage() {
       <Flex justify="space-between" align="start" mb="3">
         <Box>
           <Flex align="center" gap="3">
+            <Checkbox.Root
+              checked={selectedIds.has(host.id)}
+              onCheckedChange={(e) => toggleSelected(host.id, !!e.checked)}
+              colorPalette="cyan"
+            >
+              <Checkbox.HiddenInput aria-label={`Select ${host.name}`} />
+              <Checkbox.Control />
+            </Checkbox.Root>
             <Text fontSize="lg" fontWeight="600" color="text.primary">{host.name}</Text>
             <Badge
               colorPalette={host.lastStatus === 'online' ? 'green' : host.lastStatus === 'offline' ? 'red' : 'gray'}
@@ -413,13 +452,16 @@ export default function HostsPage() {
             <Icon><Box as={LuRadar} /></Icon> Scan LAN
           </Button>
           <Button variant="ghost" color="brand.primary" borderRadius="xl" _hover={{ bg: 'brand.transparent' }} onClick={handlePingAll} disabled={hosts.length === 0}>
-            <Icon><Box as={LuRadar} /></Icon> Ping All
+            <Icon><Box as={LuRadar} /></Icon> Ping {bulkSuffix}
           </Button>
           <Button variant="ghost" color="#fb923c" borderRadius="xl" _hover={{ bg: 'rgba(251, 146, 60, 0.1)' }} onClick={handleRestartAll} disabled={hosts.length === 0}>
-            <Icon><Box as={LuPower} /></Icon> Restart All
+            <Icon><Box as={LuPower} /></Icon> Restart {bulkSuffix}
           </Button>
           <Button variant="ghost" color="status.error.text" borderRadius="xl" _hover={{ bg: 'status.error.bg' }} onClick={handleShutdownAll} disabled={hosts.length === 0}>
-            <Icon><Box as={LuPowerOff} /></Icon> Shutdown All
+            <Icon><Box as={LuPowerOff} /></Icon> Shutdown {bulkSuffix}
+          </Button>
+          <Button variant="ghost" color="status.error.text" borderRadius="xl" _hover={{ bg: 'status.error.bg' }} onClick={handleDeleteAll} disabled={hosts.length === 0}>
+            <Icon><Box as={LuTrash2} /></Icon> Delete {bulkSuffix}
           </Button>
           <Button
             bg="brand.primary"
@@ -500,18 +542,20 @@ export default function HostsPage() {
               >
                 <SelectValueText placeholder="None" />
               </SelectTrigger>
-              <SelectContent bg="surface.dropdown" borderColor="border.default">
-                {credCollection.items.map((item) => (
-                  <SelectItem
-                    key={item.value}
-                    item={item}
-                    color="text.primary"
-                    _hover={{ bg: 'brand.transparent' }}
-                  >
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
+              <SelectPositioner>
+                <SelectContent bg="surface.dropdown" borderColor="border.default">
+                  {credCollection.items.map((item) => (
+                    <SelectItem
+                      key={item.value}
+                      item={item}
+                      color="text.primary"
+                      _hover={{ bg: 'brand.transparent' }}
+                    >
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </SelectPositioner>
             </SelectRoot>
           </Box>
           <Box>
@@ -543,13 +587,35 @@ export default function HostsPage() {
           <Box>
             <Text fontWeight="600" color="text.primary">LAN Host Detection</Text>
             <Text fontSize="sm" color="text.muted" mt="1">
-              Scans Windows neighbor cache entries visible from this workstation and lets you import new hosts.
+              Ping-sweeps this workstation's local subnets and lists hosts with WinRM (port 5985) reachable, ready to import.
             </Text>
           </Box>
-          <Flex gap="2" wrap="wrap">
+          <Flex gap="2" wrap="wrap" align="center">
             <Button variant="ghost" color="brand.primary" borderRadius="xl" _hover={{ bg: 'brand.transparent' }} onClick={handleDiscoverHosts} loading={discovering}>
               Refresh Scan
             </Button>
+            <SelectRoot
+              collection={credCollection}
+              value={[importCredentialId]}
+              onValueChange={(e) => setImportCredentialId(e.value[0] || '')}
+              width="220px"
+              aria-label="Credential for imported hosts"
+            >
+              <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
+                <SelectValueText placeholder="Import with: no credential" />
+              </SelectTrigger>
+              <Portal>
+                <SelectPositioner>
+                  <SelectContent bg="surface.dropdown" borderColor="border.default">
+                    {credCollection.items.map((item) => (
+                      <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>
+                        {item.value ? `Import with: ${item.label}` : 'Import with: no credential'}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </SelectPositioner>
+              </Portal>
+            </SelectRoot>
             <Button
               bg="brand.primary"
               color="black"
@@ -707,6 +773,22 @@ export default function HostsPage() {
 
           {/* Right Side: Meta Data & View Toggles */}
           <Flex justify={{ base: 'space-between', xl: 'flex-end' }} align="center" gap="4">
+            <Checkbox.Root
+              checked={filteredHosts.length > 0 && filteredHosts.every((h) => selectedIds.has(h.id))
+                ? true
+                : filteredHosts.some((h) => selectedIds.has(h.id)) ? 'indeterminate' : false}
+              onCheckedChange={(e) => setSelectedIds((current) => {
+                const next = new Set(current);
+                filteredHosts.forEach((h) => (e.checked === true ? next.add(h.id) : next.delete(h.id)));
+                return next;
+              })}
+              disabled={filteredHosts.length === 0}
+              colorPalette="cyan"
+            >
+              <Checkbox.HiddenInput />
+              <Checkbox.Control />
+              <Checkbox.Label fontSize="sm" color="text.muted" whiteSpace="nowrap">Select shown</Checkbox.Label>
+            </Checkbox.Root>
             <Text fontSize="sm" color="text.muted" whiteSpace="nowrap">
               Showing {filteredHosts.length} of {hosts.length} hosts
             </Text>

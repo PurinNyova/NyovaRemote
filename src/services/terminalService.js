@@ -8,6 +8,9 @@ const remoteService = require('./remoteService');
 // Runs on the target over WinRM: installs/enables OpenSSH Server and makes PowerShell the SSH shell.
 const SSH_SETUP_SCRIPT = `
 $ErrorActionPreference = 'Stop'
+if (-not (Get-Command Get-WindowsCapability -ErrorAction SilentlyContinue)) {
+  throw 'OpenSSH Server is not available as a Windows capability on this OS (needs Windows 10 1809+ / Server 2019+).'
+}
 $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
 if ($cap.State -ne 'Installed') { Add-WindowsCapability -Online -Name $cap.Name | Out-Null }
 Set-Service -Name sshd -StartupType Automatic
@@ -46,6 +49,89 @@ function openShell(address, credential, size) {
       password: String(credential.password || ''),
       readyTimeout: 10000,
     });
+  });
+}
+
+// Minimal line editor for the WinRM fallback, which has no remote PTY: echoes typed keys,
+// handles backspace/Ctrl+C, and returns completed lines.
+function createLineEditor() {
+  let buffer = '';
+  return (input) => {
+    let echo = '';
+    const lines = [];
+    // Drop escape sequences (arrow keys etc.); there is no history or cursor movement in line mode.
+    for (const ch of input.replace(/\x1b\[[0-9;?]*[A-Za-z~]|\x1bO[A-Za-z]/g, '')) {
+      if (ch === '\r' || ch === '\n') {
+        echo += '\r\n';
+        lines.push(buffer);
+        buffer = '';
+      } else if (ch === '\x7f' || ch === '\b') {
+        if (buffer) {
+          buffer = buffer.slice(0, -1);
+          echo += '\b \b';
+        }
+      } else if (ch === '\x03') {
+        buffer = '';
+        echo += '^C\r\n';
+        lines.push('');
+      } else if (ch >= ' ') {
+        buffer += ch;
+        echo += ch;
+      }
+    }
+    return { echo, lines };
+  };
+}
+
+function runWinRmFallback(ws, host, credential, credentialId, size, say) {
+  const child = remoteService.openWinRmShell(host.address, credential, size.cols);
+  const edit = createLineEditor();
+  let opened = false;
+  let stderr = '';
+
+  const send = (text) => ws.readyState === ws.OPEN && ws.send(text.replace(/\r?\n/g, '\r\n'));
+
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (data) => {
+    if (!opened) {
+      opened = true;
+      updateHostStatus(host.id, { lastStatus: 'terminal-ok', lastSeenAt: new Date().toISOString() });
+      addHistoryEntry({
+        type: 'terminal',
+        targetHostIds: [host.id],
+        credentialId,
+        status: 'success',
+        summary: `WinRM terminal opened on ${host.name}`,
+        details: { hostId: host.id, address: host.address },
+      });
+    }
+    send(data);
+  });
+  child.stderr.on('data', (data) => { stderr += data; });
+  child.on('error', (error) => say(`\x1b[31m${error.message}`));
+  child.on('close', () => {
+    say(opened ? '\r\nSession closed.' : `\x1b[31mWinRM session failed: ${stderr.trim() || 'unknown error'}`);
+    ws.close();
+  });
+
+  ws.on('message', (raw) => {
+    let message;
+    try {
+      message = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (message.type !== 'data' || typeof message.data !== 'string' || !opened) {
+      return;
+    }
+    const { echo, lines } = edit(message.data);
+    send(echo);
+    lines.forEach((line) => child.stdin.write(`${Buffer.from(line, 'utf8').toString('base64')}\n`));
+  });
+  ws.on('close', () => {
+    child.stdin.end();
+    child.kill();
   });
 }
 
@@ -108,16 +194,24 @@ function attachTerminalServer(server) {
 
       say(`SSH unavailable (${error.message}). Setting up OpenSSH Server via WinRM, first install can take a few minutes...`);
       const setup = await remoteService.executeScriptOnHost(host.address, SSH_SETUP_SCRIPT, credential);
-      if (!setup.ok) {
-        return fail(`WinRM setup failed: ${setup.stderr || setup.output || 'unknown error'}`);
+      if (setup.ok) {
+        say(setup.stdout);
+        try {
+          session = await openShell(host.address, credential, size);
+        } catch (retryError) {
+          say(`SSH failed after setup: ${retryError.message}`);
+        }
+      } else {
+        say(`SSH setup failed: ${setup.stderr || setup.output || 'unknown error'}`);
       }
-      say(setup.stdout);
+    }
 
-      try {
-        session = await openShell(host.address, credential, size);
-      } catch (retryError) {
-        return fail(`SSH failed after setup: ${retryError.message}`);
+    if (!session) {
+      if (ws.readyState !== ws.OPEN) {
+        return undefined;
       }
+      say('Falling back to a WinRM PowerShell session (line mode: no tab completion, full-screen or interactive programs).');
+      return runWinRmFallback(ws, host, credential, credentialId, size, say);
     }
 
     const { conn, stream } = session;
@@ -170,4 +264,5 @@ function attachTerminalServer(server) {
 module.exports = {
   attachTerminalServer,
   isSameOrigin,
+  createLineEditor,
 };

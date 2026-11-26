@@ -1,4 +1,6 @@
 const { spawn } = require('child_process');
+const os = require('os');
+const net = require('net');
 
 function escapePowerShellSingleQuotedString(value) {
   return String(value).replace(/'/g, "''");
@@ -77,32 +79,78 @@ function normalizeDiscoveryPayload(value) {
   return [value];
 }
 
+function ipv4ToInt(ip) {
+  return ip.split('.').reduce((acc, part) => ((acc << 8) | Number(part)) >>> 0, 0);
+}
+
+// Host address ranges [first, last] (as uint32) of this machine's private IPv4 subnets.
+function subnetSweepRanges(interfaces = os.networkInterfaces(), maxHostsPerSubnet = 1024) {
+  const ranges = new Map();
+  const entries = Object.values(interfaces).flat()
+    .filter((item) => item && item.family === 'IPv4' && !item.internal && isPrivateIpv4Address(item.address));
+
+  for (const { address, netmask } of entries) {
+    let mask = ipv4ToInt(netmask);
+    // shortcut: subnets larger than maxHostsPerSubnet are narrowed to the local /24, raise the cap if hosts are missed.
+    if ((~mask >>> 0) + 1 > maxHostsPerSubnet) {
+      mask = 0xffffff00;
+    }
+    const network = (ipv4ToInt(address) & mask) >>> 0;
+    const broadcast = (network | (~mask >>> 0)) >>> 0;
+    if (broadcast - network >= 2) {
+      ranges.set(network, [network + 1, broadcast - 1]);
+    }
+  }
+
+  return [...ranges.values()];
+}
+
 async function discoverHostsOnLan() {
+  const ranges = subnetSweepRanges();
   const script = [
     "$ErrorActionPreference = 'SilentlyContinue'",
+    // Ping sweep fills the neighbor cache: ARP resolves even when the target firewall drops ICMP.
+    `$ranges = @(${ranges.map(([first, last]) => `'${first}-${last}'`).join(',')})`,
+    "$alive = @{}",
+    "$pings = foreach ($r in $ranges) {",
+    "  $first, $last = $r.Split('-') | ForEach-Object { [int64]$_ }",
+    "  for ($n = $first; $n -le $last; $n++) {",
+    "    $b = [BitConverter]::GetBytes([uint32]$n); [Array]::Reverse($b)",
+    "    $ip = ([System.Net.IPAddress]::new($b)).ToString()",
+    "    [PSCustomObject]@{ ip = $ip; task = (New-Object System.Net.NetworkInformation.Ping).SendPingAsync($ip, 750) }",
+    "  }",
+    "}",
+    "if ($pings) {",
+    "  try { [void][System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($pings.task), 5000) } catch { }",
+    "  foreach ($p in $pings) { if ($p.task.Status -eq 'RanToCompletion' -and $p.task.Result.Status -eq 'Success') { $alive[$p.ip] = $true } }",
+    "}",
     "$states = @('Reachable', 'Stale', 'Permanent', 'Delay', 'Probe')",
     "$neighbors = Get-NetNeighbor -AddressFamily IPv4 | Where-Object {",
     "  $_.IPAddress -and $_.LinkLayerAddress -and",
+    // Skip broadcast and multicast MACs (subnet broadcast entries, 01-00-5E-* multicast).
+    "  $_.LinkLayerAddress -ne 'FF-FF-FF-FF-FF-FF' -and $_.LinkLayerAddress -notlike '01-00-5E-*' -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' -and",
     "  $states -contains $_.State -and",
     "  $_.IPAddress -notlike '127.*' -and",
     "  $_.IPAddress -notlike '169.254.*' -and",
     "  ($_.IPAddress -like '10.*' -or $_.IPAddress -like '192.168.*' -or $_.IPAddress -match '^172\\.(1[6-9]|2[0-9]|3[0-1])\\.')",
     "} | Sort-Object IPAddress -Unique",
+    // Resolve names in parallel; sequential lookups stall on hosts without reverse DNS.
+    "$lookups = @{}",
+    "foreach ($neighbor in $neighbors) { $lookups[$neighbor.IPAddress] = [System.Net.Dns]::GetHostEntryAsync($neighbor.IPAddress) }",
+    "if ($lookups.Count) { try { [void][System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]@($lookups.Values), 5000) } catch { } }",
     "$items = foreach ($neighbor in $neighbors) {",
     "  $resolvedName = $null",
-    "  try {",
-    "    $entry = [System.Net.Dns]::GetHostEntry($neighbor.IPAddress)",
-    "    if ($entry -and $entry.HostName) {",
-    "      $resolvedName = $entry.HostName.Split('.')[0]",
-    "    }",
-    "  } catch { }",
+    "  $task = $lookups[$neighbor.IPAddress]",
+    "  if ($task.Status -eq 'RanToCompletion' -and $task.Result.HostName -and $task.Result.HostName -ne $neighbor.IPAddress) {",
+    "    $resolvedName = $task.Result.HostName.Split('.')[0]",
+    "  }",
     "",
     "  [PSCustomObject]@{",
     "    name = if ($resolvedName) { $resolvedName } else { $neighbor.IPAddress }",
     "    hostname = $resolvedName",
     "    address = $neighbor.IPAddress",
-    "    discoverySource = 'neighbor-cache'",
-    "    lastStatus = if ($neighbor.State -eq 'Reachable') { 'online' } else { 'detected' }",
+    "    discoverySource = if ($alive[$neighbor.IPAddress]) { 'ping-sweep' } else { 'neighbor-cache' }",
+    "    lastStatus = if ($alive[$neighbor.IPAddress] -or $neighbor.State -eq 'Reachable') { 'online' } else { 'detected' }",
     "    macAddress = $neighbor.LinkLayerAddress",
     "  }",
     "}",
@@ -146,7 +194,24 @@ async function discoverHostsOnLan() {
     dedupedHosts.push(host);
   }
 
-  return dedupedHosts;
+  const winrmOpen = await Promise.all(dedupedHosts.map((host) => isTcpPortOpen(host.address, WINRM_HTTP_PORT)));
+  return dedupedHosts.filter((_host, index) => winrmOpen[index]);
+}
+
+// Default WinRM HTTP listener; Invoke-Command without -UseSSL connects here.
+const WINRM_HTTP_PORT = 5985;
+
+function isTcpPortOpen(address, port, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: address, port });
+    const done = (open) => {
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
 }
 
 async function launchRdp(address) {
@@ -167,9 +232,37 @@ async function launchRdp(address) {
   });
 }
 
+// PowerShell lines that define $cred, plus the remoting args that use it ('' when no credential).
+function credentialPreamble(address, credentialProfile) {
+  if (!credentialProfile) {
+    return { script: '', args: '' };
+  }
+
+  const domain = (credentialProfile.domain || '').trim();
+  const rawUsername = String(credentialProfile.username || '').trim();
+  const password = String(credentialProfile.password || '');
+  const authMode = String(credentialProfile.authMode || 'Default').trim();
+
+  // Automatically prefix local accounts with the target address to satisfy WinRM/Kerberos rules
+  let username = rawUsername;
+  if (username && !username.includes('\\') && !username.includes('@')) {
+    username = domain ? `${domain}\\${username}` : `${address}\\${username}`;
+  }
+
+  // Pure .NET SecureString generation (avoids Microsoft.PowerShell.Security module dependency)
+  let script = `  $pw = New-Object System.Security.SecureString;\n`;
+  script += `  '${escapePowerShellSingleQuotedString(password)}'.ToCharArray() | ForEach-Object { $pw.AppendChar($_) };\n`;
+  script += `  $pw.MakeReadOnly();\n`;
+  script += `  $cred = New-Object System.Management.Automation.PSCredential('${escapePowerShellSingleQuotedString(username)}', $pw);\n`;
+
+  const authArg = (authMode && authMode !== 'Default') ? ` -Authentication ${authMode}` : '';
+  return { script, args: `-Credential $cred${authArg}` };
+}
+
 async function executeScriptOnHost(address, scriptBlock, credentialProfile) {
   const escapedAddress = escapePowerShellSingleQuotedString(address);
   const encodedScript = Buffer.from(String(scriptBlock), 'utf16le').toString('base64');
+  const credential = credentialPreamble(address, credentialProfile);
 
   // Build a clean, multi-line PowerShell script
   let ps = `$ErrorActionPreference = 'Stop';\n`;
@@ -178,31 +271,8 @@ async function executeScriptOnHost(address, scriptBlock, credentialProfile) {
   ps += `  $bytes = [Convert]::FromBase64String('${encodedScript}');\n`;
   ps += `  $decoded = [Text.Encoding]::Unicode.GetString($bytes);\n`;
   ps += `  $sb = [ScriptBlock]::Create($decoded);\n`;
-
-  if (credentialProfile) {
-    const domain = (credentialProfile.domain || '').trim();
-    const rawUsername = String(credentialProfile.username || '').trim();
-    const password = String(credentialProfile.password || '');
-    const authMode = String(credentialProfile.authMode || 'Default').trim();
-
-    // Automatically prefix local accounts with the target address to satisfy WinRM/Kerberos rules
-    let username = rawUsername;
-    if (username && !username.includes('\\') && !username.includes('@')) {
-      username = domain ? `${domain}\\${username}` : `${address}\\${username}`;
-    }
-
-    // Pure .NET SecureString generation (avoids Microsoft.PowerShell.Security module dependency)
-    ps += `  $pw = New-Object System.Security.SecureString;\n`;
-    ps += `  '${escapePowerShellSingleQuotedString(password)}'.ToCharArray() | ForEach-Object { $pw.AppendChar($_) };\n`;
-    ps += `  $pw.MakeReadOnly();\n`;
-    
-    ps += `  $cred = New-Object System.Management.Automation.PSCredential('${escapePowerShellSingleQuotedString(username)}', $pw);\n`;
-
-    const authArg = (authMode && authMode !== 'Default') ? `-Authentication ${authMode}` : '';
-    ps += `  Invoke-Command -ComputerName $target -Credential $cred ${authArg} -ScriptBlock $sb *>&1 | Out-String;\n`;
-  } else {
-    ps += `  Invoke-Command -ComputerName $target -ScriptBlock $sb *>&1 | Out-String;\n`;
-  }
+  ps += credential.script;
+  ps += `  Invoke-Command -ComputerName $target ${credential.args} -ScriptBlock $sb *>&1 | Out-String;\n`;
 
   // Catch only the exact exception message cleanly
   ps += `} catch {\n`;
@@ -218,6 +288,44 @@ async function executeScriptOnHost(address, scriptBlock, credentialProfile) {
     stderr: result.stderr,
     output: result.output,
   };
+}
+
+// Interactive fallback for hosts without OpenSSH (e.g. Windows 7): a local PowerShell REPL that keeps one
+// PSSession open. Each stdin line is a base64 UTF-8 command; output and a "PS path> " prompt go to stdout.
+// The remote side may be PowerShell 2.0, so only 2.0-compatible syntax is used inside the session.
+function openWinRmShell(address, credentialProfile, width = 120) {
+  const credential = credentialPreamble(address, credentialProfile);
+  const outWidth = Math.max(40, Math.min(Number(width) || 120, 500));
+
+  let ps = `[Console]::OutputEncoding = [Text.Encoding]::UTF8;\n`;
+  ps += `$ErrorActionPreference = 'Stop';\n`;
+  ps += `try {\n`;
+  ps += credential.script;
+  ps += `  $s = New-PSSession -ComputerName '${escapePowerShellSingleQuotedString(address)}' ${credential.args};\n`;
+  ps += `} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\n`;
+  ps += `$prompt = { param($s) Invoke-Command -Session $s -ScriptBlock { 'PS ' + (Get-Location).Path + '> ' } }\n`;
+  ps += `[Console]::Out.Write((& $prompt $s));\n`;
+  ps += `while ($true) {\n`;
+  ps += `  $line = [Console]::In.ReadLine();\n`;
+  ps += `  if ($line -eq $null) { break }\n`;
+  ps += `  try {\n`;
+  ps += `    $cmd = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line));\n`;
+  ps += `    if ($cmd.Trim()) {\n`;
+  ps += `      $out = Invoke-Command -Session $s -ArgumentList $cmd -ScriptBlock { param($c) Invoke-Expression $c 2>&1 | Out-String -Width ${outWidth} };\n`;
+  ps += `      [Console]::Out.Write(($out -join ''));\n`;
+  ps += `    }\n`;
+  ps += `  } catch { [Console]::Out.WriteLine($_.Exception.Message) }\n`;
+  ps += `  if ($s.State -ne 'Opened') { [Console]::Out.WriteLine('Remote session closed.'); break }\n`;
+  ps += `  [Console]::Out.Write((& $prompt $s));\n`;
+  ps += `}\n`;
+  ps += `Remove-PSSession $s\n`;
+
+  return spawn('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy', 'Bypass',
+    '-Command', ps,
+  ], { windowsHide: true });
 }
 
 async function executePresetOnHost(address, scriptBlock) {
@@ -240,6 +348,9 @@ module.exports = {
   runPowerShell,
   pingHost,
   discoverHostsOnLan,
+  subnetSweepRanges,
+  isTcpPortOpen,
+  openWinRmShell,
   launchRdp,
   executePresetOnHost,
   executeScriptOnHost,

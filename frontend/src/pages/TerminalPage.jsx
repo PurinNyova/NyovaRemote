@@ -8,11 +8,13 @@ import {
   Button,
   Icon,
   Spinner,
+  Portal,
   createListCollection,
 } from '@chakra-ui/react';
 import {
   SelectRoot,
   SelectTrigger,
+  SelectPositioner,
   SelectContent,
   SelectItem,
   SelectValueText,
@@ -139,11 +141,15 @@ export default function TerminalPage() {
               <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
                 <SelectValueText placeholder="Select host" />
               </SelectTrigger>
-              <SelectContent bg="surface.dropdown" borderColor="border.default">
-                {hostCollection.items.map((item) => (
-                  <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
-                ))}
-              </SelectContent>
+              <Portal>
+                <SelectPositioner>
+                  <SelectContent bg="surface.dropdown" borderColor="border.default">
+                    {hostCollection.items.map((item) => (
+                      <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </SelectPositioner>
+              </Portal>
             </SelectRoot>
           </Box>
           <Box flex="1">
@@ -152,11 +158,15 @@ export default function TerminalPage() {
               <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
                 <SelectValueText placeholder="Use host default" />
               </SelectTrigger>
-              <SelectContent bg="surface.dropdown" borderColor="border.default">
-                {credCollection.items.map((item) => (
-                  <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
-                ))}
-              </SelectContent>
+              <Portal>
+                <SelectPositioner>
+                  <SelectContent bg="surface.dropdown" borderColor="border.default">
+                    {credCollection.items.map((item) => (
+                      <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </SelectPositioner>
+              </Portal>
             </SelectRoot>
           </Box>
           {connected ? (
