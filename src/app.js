@@ -42,6 +42,36 @@ const {
   validateTerminalPayload,
 } = require('./lib/validation');
 
+// Runs `run(address, credential)` on all hosts concurrently so bulk actions hit every PC at once.
+function runOnHosts(hosts, credentialId, credentialOverride, run, statusPrefix) {
+  return Promise.all(hosts.map(async (host) => {
+    const hostCredentialId = credentialId ?? host.credentialId ?? null;
+    const resolvedCredential = credentialOverride
+      || (hostCredentialId ? getCredentialById(hostCredentialId) : null);
+    const base = {
+      hostId: host.id,
+      hostName: host.name,
+      address: host.address,
+      credentialId: hostCredentialId,
+    };
+
+    if (hostCredentialId && !resolvedCredential) {
+      return { ...base, ok: false, stdout: '', stderr: 'Credential profile not found.' };
+    }
+
+    try {
+      const result = await run(host.address, resolvedCredential);
+      updateHostStatus(host.id, {
+        lastStatus: `${statusPrefix}-${result.ok ? 'ok' : 'failed'}`,
+        lastSeenAt: new Date().toISOString(),
+      });
+      return { ...base, ...result };
+    } catch (error) {
+      return { ...base, ok: false, stdout: '', stderr: error.message };
+    }
+  }));
+}
+
 function createApp() {
   const app = express();
 
@@ -397,56 +427,7 @@ function createApp() {
       return res.status(404).json({ error: 'One or more hosts were not found.' });
     }
 
-    const results = [];
-    const credentialCache = new Map();
-
-    for (const host of hosts) {
-      const hostCredentialId = credentialId ?? host.credentialId ?? null;
-      const resolvedCredential = credentialOverride
-        || (hostCredentialId ? (credentialCache.get(hostCredentialId) ?? getCredentialById(hostCredentialId)) : null);
-      if (hostCredentialId && resolvedCredential) {
-        credentialCache.set(hostCredentialId, resolvedCredential);
-      }
-
-      if (hostCredentialId && !resolvedCredential && !credentialOverride) {
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ok: false,
-          stdout: '',
-          stderr: 'Credential profile not found.',
-        });
-        continue;
-      }
-
-      try {
-        const result = await restartHost(host.address, resolvedCredential);
-        updateHostStatus(host.id, {
-          lastStatus: result.ok ? 'restart-ok' : 'restart-failed',
-          lastSeenAt: new Date().toISOString(),
-        });
-
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ...result,
-        });
-      } catch (error) {
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ok: false,
-          stdout: '',
-          stderr: error.message,
-        });
-      }
-    }
+    const results = await runOnHosts(hosts, credentialId, credentialOverride, restartHost, 'restart');
 
     const ok = results.every((item) => item.ok);
     const summaryCredentialId = credentialId
@@ -481,56 +462,7 @@ function createApp() {
       return res.status(404).json({ error: 'One or more hosts were not found.' });
     }
 
-    const results = [];
-    const credentialCache = new Map();
-
-    for (const host of hosts) {
-      const hostCredentialId = credentialId ?? host.credentialId ?? null;
-      const resolvedCredential = credentialOverride
-        || (hostCredentialId ? (credentialCache.get(hostCredentialId) ?? getCredentialById(hostCredentialId)) : null);
-      if (hostCredentialId && resolvedCredential) {
-        credentialCache.set(hostCredentialId, resolvedCredential);
-      }
-
-      if (hostCredentialId && !resolvedCredential && !credentialOverride) {
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ok: false,
-          stdout: '',
-          stderr: 'Credential profile not found.',
-        });
-        continue;
-      }
-
-      try {
-        const result = await shutdownHost(host.address, resolvedCredential);
-        updateHostStatus(host.id, {
-          lastStatus: result.ok ? 'shutdown-ok' : 'shutdown-failed',
-          lastSeenAt: new Date().toISOString(),
-        });
-
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ...result,
-        });
-      } catch (error) {
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ok: false,
-          stdout: '',
-          stderr: error.message,
-        });
-      }
-    }
+    const results = await runOnHosts(hosts, credentialId, credentialOverride, shutdownHost, 'shutdown');
 
     const ok = results.every((item) => item.ok);
     const summaryCredentialId = credentialId
@@ -570,56 +502,7 @@ function createApp() {
       return res.status(404).json({ error: 'One or more hosts were not found.' });
     }
 
-    const results = [];
-    const credentialCache = new Map();
-
-    for (const host of hosts) {
-      const hostCredentialId = credentialId ?? host.credentialId ?? null;
-      const resolvedCredential = credentialOverride
-        || (hostCredentialId ? (credentialCache.get(hostCredentialId) ?? getCredentialById(hostCredentialId)) : null);
-      if (hostCredentialId && resolvedCredential) {
-        credentialCache.set(hostCredentialId, resolvedCredential);
-      }
-
-      if (hostCredentialId && !resolvedCredential && !credentialOverride) {
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ok: false,
-          stdout: '',
-          stderr: 'Credential profile not found.',
-        });
-        continue;
-      }
-
-      try {
-        const result = await executeScriptOnHost(host.address, preset.scriptBlock, resolvedCredential);
-        updateHostStatus(host.id, {
-          lastStatus: result.ok ? 'command-ok' : 'command-failed',
-          lastSeenAt: new Date().toISOString(),
-        });
-
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ...result,
-        });
-      } catch (error) {
-        results.push({
-          hostId: host.id,
-          hostName: host.name,
-          address: host.address,
-          credentialId: hostCredentialId,
-          ok: false,
-          stdout: '',
-          stderr: error.message,
-        });
-      }
-    }
+    const results = await runOnHosts(hosts, credentialId, credentialOverride, (address, credential) => executeScriptOnHost(address, preset.scriptBlock, credential), 'command');
 
     const ok = results.every((item) => item.ok);
     const summaryCredentialId = credentialId
