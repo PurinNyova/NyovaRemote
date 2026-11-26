@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Box,
   Flex,
@@ -6,10 +6,8 @@ import {
   Heading,
   VStack,
   Button,
-  Textarea,
   Icon,
   Spinner,
-  Code,
   createListCollection,
 } from '@chakra-ui/react';
 import {
@@ -19,8 +17,11 @@ import {
   SelectItem,
   SelectValueText,
 } from '@chakra-ui/react/select';
-import { LuTerminal, LuPlay } from 'react-icons/lu';
-import { fetchHosts, fetchCredentials, executeTerminal } from '../api';
+import { LuTerminal, LuPlug, LuUnplug } from 'react-icons/lu';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
+import { fetchHosts, fetchCredentials } from '../api';
 
 export default function TerminalPage() {
   const [hosts, setHosts] = useState([]);
@@ -28,16 +29,18 @@ export default function TerminalPage() {
   const [loading, setLoading] = useState(true);
   const [hostId, setHostId] = useState('');
   const [credentialId, setCredentialId] = useState('');
-  const [command, setCommand] = useState('');
-  const [result, setResult] = useState(null);
-  const [executing, setExecuting] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const containerRef = useRef(null);
+  const termRef = useRef(null);
+  const fitRef = useRef(null);
+  const wsRef = useRef(null);
 
   const refresh = useCallback(async () => {
     try {
       const [h, c] = await Promise.all([fetchHosts(), fetchCredentials()]);
       setHosts(h);
       setCredentials(c);
-      if (h.length && !hostId) setHostId(h[0].id);
+      if (h.length) setHostId((current) => current || h[0].id);
     } catch (e) {
       console.error(e);
     } finally {
@@ -47,19 +50,64 @@ export default function TerminalPage() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  const handleExecute = async () => {
-    if (!hostId) { setResult({ msg: 'Select a host.', ok: false }); return; }
-    if (!command.trim()) { setResult({ msg: 'Enter a command.', ok: false }); return; }
-    setExecuting(true);
-    try {
-      const r = await executeTerminal(hostId, command, credentialId || null);
-      setResult({ msg: r.ok ? 'Command executed' : 'Command failed', ok: r.ok, data: r });
-    } catch (e) {
-      setResult({ msg: e.message, ok: false });
-    } finally {
-      setExecuting(false);
-    }
+  useEffect(() => {
+    if (loading || !containerRef.current) return undefined;
+
+    const term = new Terminal({
+      cursorBlink: true,
+      fontFamily: 'Consolas, "Cascadia Mono", monospace',
+      fontSize: 14,
+      theme: { background: '#0b0f14' },
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(containerRef.current);
+    fit.fit();
+    term.writeln('\x1b[90mSelect a host and press Connect.\x1b[0m');
+
+    const send = (message) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify(message));
+    };
+    const dataSub = term.onData((data) => send({ type: 'data', data }));
+    const resizeSub = term.onResize(({ cols, rows }) => send({ type: 'resize', cols, rows }));
+    const observer = new ResizeObserver(() => fit.fit());
+    observer.observe(containerRef.current);
+
+    termRef.current = term;
+    fitRef.current = fit;
+
+    return () => {
+      observer.disconnect();
+      dataSub.dispose();
+      resizeSub.dispose();
+      wsRef.current?.close();
+      term.dispose();
+    };
+  }, [loading]);
+
+  const handleConnect = () => {
+    const term = termRef.current;
+    if (!hostId || !term) return;
+
+    wsRef.current?.close();
+    term.reset();
+
+    const params = new URLSearchParams({ hostId, cols: term.cols, rows: term.rows });
+    if (credentialId) params.set('credentialId', credentialId);
+    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${protocol}://${window.location.host}/api/terminal/ws?${params}`);
+
+    ws.onopen = () => setConnected(true);
+    ws.onmessage = (event) => term.write(event.data);
+    ws.onclose = () => {
+      if (wsRef.current === ws) setConnected(false);
+    };
+    ws.onerror = () => term.writeln('\r\n\x1b[31mWebSocket error.\x1b[0m');
+    wsRef.current = ws;
+    term.focus();
   };
+
+  const handleDisconnect = () => wsRef.current?.close();
 
   const hostCollection = createListCollection({
     items: hosts.map((h) => ({ label: `${h.name} (${h.address})`, value: h.id })),
@@ -80,91 +128,52 @@ export default function TerminalPage() {
           <Icon fontSize="2xl" color="brand.primary"><Box as={LuTerminal} /></Icon>
           <Heading size="2xl" color="text.primary" fontWeight="700">Remote Terminal</Heading>
         </Flex>
-        <Text color="text.muted" mt="1">Execute ad-hoc PowerShell commands on remote hosts</Text>
+        <Text color="text.muted" mt="1">Live SSH session. OpenSSH Server is set up automatically over WinRM if the host does not have it yet.</Text>
       </Box>
 
       <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="5">
-        <VStack gap="4" align="stretch">
-          <Flex gap="4" direction={{ base: 'column', md: 'row' }}>
-            <Box flex="1">
-              <Text fontSize="sm" color="text.muted" mb="1">Host</Text>
-              <SelectRoot collection={hostCollection} value={[hostId]} onValueChange={(e) => setHostId(e.value[0] || '')}>
-                <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
-                  <SelectValueText placeholder="Select host" />
-                </SelectTrigger>
-                <SelectContent bg="surface.dropdown" borderColor="border.default">
-                  {hostCollection.items.map((item) => (
-                    <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </SelectRoot>
-            </Box>
-            <Box flex="1">
-              <Text fontSize="sm" color="text.muted" mb="1">Credential Profile</Text>
-              <SelectRoot collection={credCollection} value={[credentialId]} onValueChange={(e) => setCredentialId(e.value[0] || '')}>
-                <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
-                  <SelectValueText placeholder="Use host default" />
-                </SelectTrigger>
-                <SelectContent bg="surface.dropdown" borderColor="border.default">
-                  {credCollection.items.map((item) => (
-                    <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </SelectRoot>
-            </Box>
-          </Flex>
-
-          <Box>
-            <Text fontSize="sm" color="text.muted" mb="1">Command</Text>
-            <Textarea
-              placeholder="Get-Service | Select-Object -First 5"
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              bg="surface.input"
-              border="1px solid"
-              borderColor="border.default"
-              borderRadius="xl"
-              color="text.primary"
-              rows={6}
-              fontFamily="monospace"
-              fontSize="sm"
-              _placeholder={{ color: 'text.mutedDarker' }}
-            />
+        <Flex gap="4" direction={{ base: 'column', md: 'row' }} align={{ base: 'stretch', md: 'end' }}>
+          <Box flex="1">
+            <Text fontSize="sm" color="text.muted" mb="1">Host</Text>
+            <SelectRoot collection={hostCollection} value={[hostId]} onValueChange={(e) => setHostId(e.value[0] || '')}>
+              <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
+                <SelectValueText placeholder="Select host" />
+              </SelectTrigger>
+              <SelectContent bg="surface.dropdown" borderColor="border.default">
+                {hostCollection.items.map((item) => (
+                  <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </SelectRoot>
           </Box>
-
-          <Button
-            bg="brand.primary"
-            color="black"
-            fontWeight="600"
-            borderRadius="xl"
-            _hover={{ bg: 'brand.hover' }}
-            onClick={handleExecute}
-            disabled={executing}
-            alignSelf="flex-start"
-          >
-            <Icon><Box as={LuPlay} /></Icon>
-            {executing ? 'Executing...' : 'Run Command'}
-          </Button>
-        </VStack>
+          <Box flex="1">
+            <Text fontSize="sm" color="text.muted" mb="1">Credential Profile</Text>
+            <SelectRoot collection={credCollection} value={[credentialId]} onValueChange={(e) => setCredentialId(e.value[0] || '')}>
+              <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
+                <SelectValueText placeholder="Use host default" />
+              </SelectTrigger>
+              <SelectContent bg="surface.dropdown" borderColor="border.default">
+                {credCollection.items.map((item) => (
+                  <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </SelectRoot>
+          </Box>
+          {connected ? (
+            <Button variant="ghost" color="status.error.text" borderRadius="xl" _hover={{ bg: 'status.error.bg' }} onClick={handleDisconnect}>
+              <Icon><Box as={LuUnplug} /></Icon> Disconnect
+            </Button>
+          ) : (
+            <Button bg="brand.primary" color="black" fontWeight="600" borderRadius="xl" _hover={{ bg: 'brand.hover' }} onClick={handleConnect} disabled={!hostId}>
+              <Icon><Box as={LuPlug} /></Icon> Connect
+            </Button>
+          )}
+        </Flex>
       </Box>
 
-      {result && (
-        <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="5">
-          <Text fontWeight="600" color={result.ok ? 'status.success.text' : 'status.error.text'} mb="3">{result.msg}</Text>
-          {result.data && (
-            <Box bg="surface.input" border="1px solid" borderColor="border.subtle" borderRadius="xl" p="4" overflowX="auto" maxH="500px" overflowY="auto">
-              <Code bg="transparent" color="status.success.text" fontSize="sm" fontFamily="monospace" whiteSpace="pre-wrap" wordBreak="break-word">
-                {result.data.stdout || result.data.output || ''}
-              </Code>
-              {result.data.stderr && (
-                <Code bg="transparent" color="status.error.text" fontSize="sm" fontFamily="monospace" whiteSpace="pre-wrap" wordBreak="break-word" display="block" mt="2">
-                  {result.data.stderr}
-                </Code>
-              )}
-            </Box>
-          )}
-        </Box>
-      )}
+      <Box bg="#0b0f14" border="1px solid" borderColor="border.default" borderRadius="2xl" p="3" h="60vh">
+        <Box ref={containerRef} h="100%" w="100%" />
+      </Box>
     </VStack>
   );
 }

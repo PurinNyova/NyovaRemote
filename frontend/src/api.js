@@ -44,7 +44,6 @@ export const launchRdp = (hostId) => api('/api/rdp/launch', { method: 'POST', bo
 export const restartHosts = (hostIds, credentialId) => api('/api/actions/restart', { method: 'POST', body: JSON.stringify({ hostIds, credentialId }) });
 export const shutdownHosts = (hostIds, credentialId) => api('/api/actions/shutdown', { method: 'POST', body: JSON.stringify({ hostIds, credentialId }) });
 export const executePreset = (hostIds, presetId, credentialId) => api('/api/commands/execute', { method: 'POST', body: JSON.stringify({ hostIds, presetId, credentialId }) });
-export const executeTerminal = (hostId, command, credentialId) => api('/api/terminal/execute', { method: 'POST', body: JSON.stringify({ hostId, credentialId, command }) });
 
 // History
 export const fetchHistory = () => api('/api/history');
