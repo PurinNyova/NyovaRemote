@@ -246,6 +246,44 @@ if ($logs.Count) {
 }`,
   },
   {
+    id: 'builtin-open-browser',
+    name: 'Start Default Browser',
+    description: 'Opens the default browser on the signed-in user\'s desktop. Edit $url at the top of the script to open a specific site instead of a blank tab.',
+    // Remoting is session 0 and cannot show windows, so a throwaway task runs as the logged-on
+    // console user (InteractiveToken: no password needed) and starts the browser in their session.
+    scriptBlock: `$url = 'about:blank'
+$cs = Get-WmiObject Win32_ComputerSystem
+if (-not $cs.UserName) { throw 'No user is currently signed in at the console.' }
+$user = $cs.UserName
+$inner = "Start-Process '$url'"
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
+$xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Principals><Principal id="User"><UserId>$user</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="User"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded</Arguments></Exec></Actions>
+</Task>
+"@
+$name = 'NyovaOpenBrowser'
+$xmlPath = "$env:windir\\Temp\\$name.xml"
+[IO.File]::WriteAllText($xmlPath, $xml, [Text.Encoding]::Unicode)
+$created = schtasks.exe /Create /TN $name /XML $xmlPath /F 2>&1
+Remove-Item $xmlPath -Force -ErrorAction SilentlyContinue
+if ($LASTEXITCODE -ne 0) { throw "Could not create the scheduled task: $created" }
+[void](schtasks.exe /Run /TN $name 2>&1)
+$started = $LASTEXITCODE -eq 0
+Start-Sleep -Seconds 3
+[void](schtasks.exe /Delete /TN $name /F 2>&1)
+if ($started) { "Opened the default browser for $user." } else { "Could not start the task for $user. Is that user actually signed in?" }`,
+  },
+  {
     id: 'builtin-message-users',
     name: 'Message Logged-in Users',
     description: 'Pops up a message to every user on the PC. Edit the text before running. Needs Pro/Enterprise (msg.exe).',
