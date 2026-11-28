@@ -62,6 +62,7 @@ export default function HostsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [credentialFilter, setCredentialFilter] = useState('all');
+  const [sortBy, setSortBy] = useState('name-asc');
   const [selectedIds, setSelectedIds] = useState(() => new Set());
 
   const refresh = useCallback(async () => {
@@ -105,6 +106,16 @@ export default function HostsPage() {
       { label: 'All credentials', value: 'all' },
       { label: 'No credential', value: 'none' },
       ...credentials.map((credential) => ({ label: credential.name, value: credential.id })),
+    ],
+  });
+
+  const sortCollection = createListCollection({
+    items: [
+      { label: 'Name (A–Z)', value: 'name-asc' },
+      { label: 'Name (Z–A)', value: 'name-desc' },
+      { label: 'Address', value: 'address' },
+      { label: 'Status', value: 'status' },
+      { label: 'Last seen (newest)', value: 'lastSeen' },
     ],
   });
 
@@ -370,6 +381,17 @@ export default function HostsPage() {
       || (credentialFilter === 'none' ? !host.credentialId : host.credentialId === credentialFilter);
 
     return matchesSearch && matchesStatus && matchesCredential;
+  }).sort((a, b) => {
+    // numeric collation keeps PC-2 before PC-10 and 192.168.1.9 before 192.168.1.10
+    const cmp = (x, y) => (x || '').localeCompare(y || '', undefined, { numeric: true, sensitivity: 'base' });
+    const statusRank = { online: 0, offline: 1 };
+    switch (sortBy) {
+      case 'name-desc': return cmp(b.name, a.name);
+      case 'address': return cmp(a.address, b.address);
+      case 'status': return (statusRank[a.lastStatus] ?? 2) - (statusRank[b.lastStatus] ?? 2) || cmp(a.name, b.name);
+      case 'lastSeen': return (b.lastSeenAt ? Date.parse(b.lastSeenAt) : 0) - (a.lastSeenAt ? Date.parse(a.lastSeenAt) : 0) || cmp(a.name, b.name);
+      default: return cmp(a.name, b.name);
+    }
   });
 
   const hasActiveFilters = searchQuery.trim().length > 0 || statusFilter !== 'all' || credentialFilter !== 'all';
@@ -764,6 +786,29 @@ export default function HostsPage() {
                 <SelectPositioner>
                   <SelectContent bg="surface.dropdown" borderColor="border.default">
                     {credentialFilterCollection.items.map((item) => (
+                      <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </SelectPositioner>
+              </Portal>
+            </SelectRoot>
+
+            <SelectRoot
+              collection={sortCollection}
+              value={[sortBy]}
+              onValueChange={(details) => setSortBy(details.value[0] || 'name-asc')}
+              width={{ base: '100%', md: '200px' }}
+              aria-label="Sort hosts"
+            >
+              <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
+                <SelectValueText placeholder="Sort by" />
+              </SelectTrigger>
+              <Portal>
+                <SelectPositioner>
+                  <SelectContent bg="surface.dropdown" borderColor="border.default">
+                    {sortCollection.items.map((item) => (
                       <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>
                         {item.label}
                       </SelectItem>

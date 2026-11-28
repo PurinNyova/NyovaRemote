@@ -297,7 +297,7 @@ test('built-in presets are seeded once and a deleted one stays deleted', async (
   const { createApp } = require('../src/app');
   const app = createApp();
 
-  assert.ok(BUILTIN_PRESETS.length <= 20);
+  assert.equal(new Set(BUILTIN_PRESETS.map((preset) => preset.id)).size, BUILTIN_PRESETS.length);
   const first = await request(app).get('/api/presets');
   assert.equal(first.body.length, BUILTIN_PRESETS.length);
 

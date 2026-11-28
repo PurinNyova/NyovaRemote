@@ -11,8 +11,11 @@ import {
   Icon,
   Spinner,
   Code,
+  Badge,
+  SimpleGrid,
+  InputGroup,
 } from '@chakra-ui/react';
-import { LuPlus, LuPencil, LuTrash2 } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuTrash2, LuSearch, LuChevronDown, LuChevronUp, LuFileCode2 } from 'react-icons/lu';
 import { fetchPresets, createPreset, updatePreset, deletePreset } from '../api';
 import FormDialog from '../components/FormDialog';
 
@@ -25,6 +28,14 @@ export default function PresetsPage() {
   const [editingId, setEditingId] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [result, setResult] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [expandedIds, setExpandedIds] = useState(() => new Set());
+
+  const toggleExpanded = (id) => setExpandedIds((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   const refresh = useCallback(async () => {
     try {
@@ -83,6 +94,10 @@ export default function PresetsPage() {
     }
   };
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredPresets = presets.filter((preset) => !normalizedQuery
+    || [preset.name, preset.description || '', preset.scriptBlock].some((value) => value.toLowerCase().includes(normalizedQuery)));
+
   if (loading) {
     return <Flex justify="center" align="center" minH="60vh"><Spinner size="xl" color="brand.primary" /></Flex>;
   }
@@ -140,33 +155,80 @@ export default function PresetsPage() {
         </VStack>
       </FormDialog>
 
-      {presets.length === 0 ? (
+      <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="4">
+        <Flex direction={{ base: 'column', md: 'row' }} gap="3" align={{ base: 'stretch', md: 'center' }} justify="space-between">
+          <InputGroup startElement={<Icon color="text.muted"><Box as={LuSearch} /></Icon>} flex="1" maxW={{ md: '480px' }}>
+            <Input
+              placeholder="Search names, descriptions, or scripts"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary"
+              _placeholder={{ color: 'text.mutedDarker' }}
+            />
+          </InputGroup>
+          <Text fontSize="sm" color="text.muted" whiteSpace="nowrap">
+            Showing {filteredPresets.length} of {presets.length} presets
+          </Text>
+        </Flex>
+      </Box>
+
+      {filteredPresets.length === 0 ? (
         <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="8" textAlign="center">
-          <Text color="text.mutedLighter">No presets available.</Text>
+          <Text color="text.mutedLighter">{presets.length ? 'No presets match your search.' : 'No presets available.'}</Text>
         </Box>
       ) : (
-        <VStack align="stretch" gap="3">
-          {presets.map((preset) => (
-            <Box key={preset.id} bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="5"
-              transition="all 0.2s" _hover={{ borderColor: 'brand.transparent' }}>
-              <Text fontSize="lg" fontWeight="600" color="text.primary">{preset.name}</Text>
-              <Text fontSize="sm" color="text.mutedLighter" mt="0.5" mb="3">{preset.description || 'No description'}</Text>
-              <Box bg="surface.input" border="1px solid" borderColor="border.subtle" borderRadius="xl" p="3" mb="3" overflowX="auto">
-                <Code bg="transparent" color="text.primary" fontSize="sm" fontFamily="monospace" whiteSpace="pre-wrap" wordBreak="break-word">
-                  {preset.scriptBlock}
-                </Code>
-              </Box>
-              <Flex gap="2">
-                <Button size="sm" variant="ghost" color="text.primary" borderRadius="lg" _hover={{ bg: 'action.ghostHover' }} onClick={() => startEdit(preset)}>
-                  <Icon><Box as={LuPencil} /></Icon> Edit
-                </Button>
-                <Button size="sm" variant="ghost" color="status.error.text" borderRadius="lg" _hover={{ bg: 'status.error.bg' }} onClick={() => handleDelete(preset)}>
-                  <Icon><Box as={LuTrash2} /></Icon> Delete
-                </Button>
+        <SimpleGrid columns={{ base: 1, lg: 2, '2xl': 3 }} gap="3">
+          {filteredPresets.map((preset) => {
+            const expanded = expandedIds.has(preset.id);
+            const lineCount = preset.scriptBlock.split('\n').length;
+            return (
+              <Flex key={preset.id} direction="column" bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="5"
+                transition="all 0.2s" _hover={{ borderColor: 'brand.transparent' }}>
+                <Flex justify="space-between" align="start" gap="3">
+                  <Flex align="center" gap="3" minW="0">
+                    <Flex flexShrink="0" align="center" justify="center" boxSize="9" borderRadius="lg" bg="brand.transparent" color="brand.primary">
+                      <Icon boxSize="4.5"><Box as={LuFileCode2} /></Icon>
+                    </Flex>
+                    <Box minW="0">
+                      <Flex align="center" gap="2" wrap="wrap">
+                        <Text fontSize="md" fontWeight="600" color="text.primary">{preset.name}</Text>
+                        {preset.id.startsWith('builtin-') && (
+                          <Badge colorPalette="cyan" variant="subtle" borderRadius="full" px="2" fontSize="2xs">Built-in</Badge>
+                        )}
+                      </Flex>
+                      <Text fontSize="sm" color="text.mutedLighter" mt="0.5">{preset.description || 'No description'}</Text>
+                    </Box>
+                  </Flex>
+                  <Flex gap="1" flexShrink="0">
+                    <Button size="xs" variant="ghost" color="text.primary" borderRadius="lg" px="2" _hover={{ bg: 'action.ghostHover' }}
+                      onClick={() => startEdit(preset)} aria-label={`Edit ${preset.name}`} title="Edit">
+                      <Icon><Box as={LuPencil} /></Icon>
+                    </Button>
+                    <Button size="xs" variant="ghost" color="status.error.text" borderRadius="lg" px="2" _hover={{ bg: 'status.error.bg' }}
+                      onClick={() => handleDelete(preset)} aria-label={`Delete ${preset.name}`} title="Delete">
+                      <Icon><Box as={LuTrash2} /></Icon>
+                    </Button>
+                  </Flex>
+                </Flex>
+
+                <Box mt="4" flex="1" bg="surface.input" border="1px solid" borderColor="border.subtle" borderRadius="xl" overflow="hidden">
+                  <Box px="3" py="2.5" overflowX="auto" maxH={expanded ? 'none' : '5.5em'} overflowY="hidden">
+                    <Code bg="transparent" color="text.primary" fontSize="xs" fontFamily="monospace" whiteSpace="pre" display="block" lineHeight="1.6">
+                      {preset.scriptBlock}
+                    </Code>
+                  </Box>
+                  {lineCount > 3 && (
+                    <Button size="xs" variant="ghost" w="full" borderRadius="0" borderTop="1px solid" borderColor="border.subtle"
+                      color="text.muted" _hover={{ bg: 'action.ghostHover', color: 'text.primary' }} onClick={() => toggleExpanded(preset.id)}>
+                      <Icon><Box as={expanded ? LuChevronUp : LuChevronDown} /></Icon>
+                      {expanded ? 'Collapse' : `Show all ${lineCount} lines`}
+                    </Button>
+                  )}
+                </Box>
               </Flex>
-            </Box>
-          ))}
-        </VStack>
+            );
+          })}
+        </SimpleGrid>
       )}
     </VStack>
   );

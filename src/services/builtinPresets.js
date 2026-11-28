@@ -163,6 +163,89 @@ w32tm /resync
 'Explorer restarted.'`,
   },
   {
+    id: 'builtin-activation-status',
+    name: 'Windows Activation Status',
+    description: 'Read-only: edition, activation state, partial product key and remaining grace days.',
+    // slmgr is a VBScript: cscript keeps its output on stdout instead of pop-up boxes.
+    scriptBlock: `$os = Get-WmiObject Win32_OperatingSystem
+"OS:        $($os.Caption) SP$($os.ServicePackMajorVersion)"
+''
+'--- License ---'
+cscript //nologo "$env:windir\\System32\\slmgr.vbs" /dli
+''
+'--- Expiration ---'
+cscript //nologo "$env:windir\\System32\\slmgr.vbs" /xpr`,
+  },
+  {
+    id: 'builtin-activation-rearm',
+    name: 'Rearm Activation Grace',
+    description: 'Resets the 30-day activation grace with Microsoft\'s built-in slmgr /rearm, quieting the activation reminders. Works up to 3 times on Windows 7, needs a restart, and does NOT activate Windows. Bridge until your volume license arrives.',
+    // shortcut: legit grace extension only, max 3 rearms; not a substitute for a real license.
+    scriptBlock: `cscript //nologo "$env:windir\\System32\\slmgr.vbs" /rearm
+if ($LASTEXITCODE -eq 0) {
+  'Rearm succeeded. Restart the PC for it to take effect; activation reminders stay quiet for the new 30-day grace.'
+} else {
+  'Rearm failed (exit code ' + $LASTEXITCODE + '). The rearm limit may already be used, or the grace period is over. A real product key is needed now.'
+}`,
+  },
+  {
+    id: 'builtin-close-foreground-apps',
+    name: 'Close All Foreground Apps',
+    description: 'Closes every app with a window for each signed-in user (Explorer and the desktop stay). Apps still open after 10 seconds, e.g. on a "Save changes?" prompt, are force-closed and unsaved work is lost.',
+    // Remoting runs in session 0 and cannot see user windows, so a temporary task for the Users group
+    // (InteractiveToken: no password needed) runs the close script inside each logged-on user's session.
+    scriptBlock: `$name = 'NyovaCloseApps'
+$logDir = "$env:windir\\Temp"
+Remove-Item "$logDir\\nyova-close-*.log" -Force -ErrorAction SilentlyContinue
+$inner = @'
+$me = [Diagnostics.Process]::GetCurrentProcess()
+$keep = 'explorer','ShellExperienceHost','StartMenuExperienceHost','SearchUI','SearchApp','SearchHost','TextInputHost','LockApp'
+$apps = @(Get-Process | Where-Object { $_.SessionId -eq $me.SessionId -and $_.Id -ne $PID -and $_.MainWindowHandle -ne 0 -and $keep -notcontains $_.ProcessName })
+foreach ($p in $apps) { try { [void]$p.CloseMainWindow() } catch { } }
+$deadline = (Get-Date).AddSeconds(10)
+while ((Get-Date) -lt $deadline -and @($apps | Where-Object { -not $_.HasExited }).Count) { Start-Sleep -Milliseconds 500 }
+$forced = @($apps | Where-Object { -not $_.HasExited })
+foreach ($p in $forced) { try { $p.Kill() } catch { } }
+$names = ($apps | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) -join ', '
+$line = "$env:USERDOMAIN\\$env:USERNAME (session $($me.SessionId)): closed $($apps.Count) app(s)"
+if ($names) { $line += ": $names" }
+if ($forced.Count) { $line += " | force-closed: " + (($forced | ForEach-Object { $_.ProcessName }) -join ', ') }
+Set-Content -Path "$env:windir\\Temp\\nyova-close-$($me.SessionId).log" -Value $line
+'@
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
+$xml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Principals><Principal id="Users"><GroupId>S-1-5-32-545</GroupId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Users"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded</Arguments></Exec></Actions>
+</Task>
+"@
+$xmlPath = "$logDir\\$name.xml"
+[IO.File]::WriteAllText($xmlPath, $xml, [Text.Encoding]::Unicode)
+$created = schtasks.exe /Create /TN $name /XML $xmlPath /F 2>&1
+Remove-Item $xmlPath -Force -ErrorAction SilentlyContinue
+if ($LASTEXITCODE -ne 0) { throw "Could not create the scheduled task: $created" }
+[void](schtasks.exe /Run /TN $name 2>&1)
+# Wait for the first user's report, then a moment more for any other signed-in sessions.
+$deadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $deadline -and -not (Get-ChildItem "$logDir\\nyova-close-*.log" -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 1 }
+Start-Sleep -Seconds 2
+[void](schtasks.exe /Delete /TN $name /F 2>&1)
+$logs = @(Get-ChildItem "$logDir\\nyova-close-*.log" -ErrorAction SilentlyContinue)
+if ($logs.Count) {
+  foreach ($log in $logs) { Get-Content $log.FullName; Remove-Item $log.FullName -Force }
+} else {
+  'No signed-in user session responded within 30 seconds. Is anyone logged in?'
+}`,
+  },
+  {
     id: 'builtin-message-users',
     name: 'Message Logged-in Users',
     description: 'Pops up a message to every user on the PC. Edit the text before running. Needs Pro/Enterprise (msg.exe).',
