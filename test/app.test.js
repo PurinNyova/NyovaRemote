@@ -2,9 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const request = require('supertest');
 
-const dataDir = path.join(process.cwd(), 'data');
+// Never point this at the real data/ folder: the tests wipe it.
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nyova-test-'));
+process.env.NYOVA_DATA_DIR = dataDir;
 
 function cleanDataDir() {
   if (fs.existsSync(dataDir)) {
@@ -12,9 +15,36 @@ function cleanDataDir() {
   }
 }
 
+const remoteServiceForStub = require('../src/services/remoteService');
+const realLookupMacAddress = remoteServiceForStub.lookupMacAddress;
+
 test.beforeEach(() => {
   cleanDataDir();
+  // app.js destructures remoteService at require time, so stub before each fresh require.
+  remoteServiceForStub.lookupMacAddress = async () => null;
   delete require.cache[require.resolve('../src/app')];
+});
+
+test.afterEach(() => {
+  remoteServiceForStub.lookupMacAddress = realLookupMacAddress;
+});
+
+test('adding a host looks up and saves its MAC; imports keep the discovered MAC', async () => {
+  remoteServiceForStub.lookupMacAddress = async (address) => (address === '192.168.1.10' ? 'AA-BB-CC-DD-EE-01' : null);
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  const created = await request(app).post('/api/hosts').send({ name: 'PC-1', address: '192.168.1.10' });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.macAddress, 'AA-BB-CC-DD-EE-01');
+
+  const imported = await request(app).post('/api/hosts/import').send({
+    hosts: [{ name: 'PC-2', address: '192.168.1.11', macAddress: 'aa:bb:cc:dd:ee:02' }],
+  });
+  assert.equal(imported.body.imported[0].macAddress, 'AA-BB-CC-DD-EE-02');
+
+  const invalid = await request(app).post('/api/hosts').send({ name: 'PC-3', address: '192.168.1.12', macAddress: 'nope' });
+  assert.equal(invalid.status, 400);
 });
 
 test.after(() => {
@@ -262,6 +292,21 @@ test('preset CRUD endpoints work end-to-end', async () => {
   assert.equal(deleteResponse.status, 204);
 });
 
+test('built-in presets are seeded once and a deleted one stays deleted', async () => {
+  const { BUILTIN_PRESETS } = require('../src/services/builtinPresets');
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  assert.ok(BUILTIN_PRESETS.length <= 20);
+  const first = await request(app).get('/api/presets');
+  assert.equal(first.body.length, BUILTIN_PRESETS.length);
+
+  await request(app).delete('/api/presets/builtin-flush-dns');
+  const second = await request(app).get('/api/presets');
+  assert.equal(second.body.length, BUILTIN_PRESETS.length - 1);
+  assert.ok(!second.body.some((preset) => preset.id === 'builtin-flush-dns'));
+});
+
 test('command execution validates missing resources', async () => {
   const { createApp } = require('../src/app');
   const app = createApp();
@@ -281,6 +326,20 @@ test('command execution validates missing resources', async () => {
     .send({ hostIds: [hostResponse.body.id], presetId: 'missing' });
 
   assert.equal(missingPresetResponse.status, 404);
+});
+
+test('wake action reports hosts without a MAC and validates payload', async () => {
+  const { createApp } = require('../src/app');
+  const app = createApp();
+
+  const empty = await request(app).post('/api/actions/wake').send({ hostIds: [] });
+  assert.equal(empty.status, 400);
+
+  const host = await request(app).post('/api/hosts').send({ name: 'PC-1', address: '192.168.1.10' });
+  const response = await request(app).post('/api/actions/wake').send({ hostIds: [host.body.id] });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, false);
+  assert.match(response.body.results[0].stderr, /No MAC/);
 });
 
 test('power actions validate payload without invoking PowerShell', async () => {

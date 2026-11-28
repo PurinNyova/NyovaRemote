@@ -28,6 +28,7 @@ function HistoryEntry({ entry }) {
     restart: 'orange',
     shutdown: 'red',
     terminal: 'teal',
+    wake: 'green',
   }[entry.type] || 'gray';
 
   return (

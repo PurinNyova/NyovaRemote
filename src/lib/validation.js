@@ -66,6 +66,11 @@ function validateHostPayload(payload) {
     errors.push('credentialId must be a string or null.');
   }
 
+  if (payload.macAddress !== undefined && payload.macAddress !== null
+    && (typeof payload.macAddress !== 'string' || !/^[0-9A-Fa-f]{2}([-:]?[0-9A-Fa-f]{2}){5}$/.test(payload.macAddress.trim()))) {
+    errors.push('macAddress must be a MAC address like AA-BB-CC-DD-EE-FF.');
+  }
+
   return errors;
 }
 

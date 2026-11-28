@@ -108,9 +108,13 @@ function runWinRmFallback(ws, host, credential, credentialId, size, say) {
     }
     send(data);
   });
-  child.stderr.on('data', (data) => { stderr += data; });
+  child.stderr.on('data', (data) => {
+    stderr += data;
+    console.log(`[terminal ${host.name}] winrm stderr: ${String(data).trim()}`);
+  });
   child.on('error', (error) => say(`\x1b[31m${error.message}`));
-  child.on('close', () => {
+  child.on('close', (code) => {
+    console.log(`[terminal ${host.name}] winrm shell exited with code ${code}`);
     say(opened ? '\r\nSession closed.' : `\x1b[31mWinRM session failed: ${stderr.trim() || 'unknown error'}`);
     ws.close();
   });
@@ -166,7 +170,13 @@ function attachTerminalServer(server) {
       rows: Number(params.get('rows')) || 24,
     };
 
+    const tag = `[terminal ${host?.name || params.get('hostId')}]`;
+    console.log(`${tag} websocket opened (protocol=${params.get('protocol') || 'ssh'}, credential=${credential?.name || 'none'}, ${size.cols}x${size.rows})`);
+    ws.on('close', () => console.log(`${tag} websocket closed`));
+
+    // Status messages also go to the backend console, minus ANSI colors.
     const say = (message) => {
+      console.log(`${tag} ${String(message).replace(/\x1b\[[0-9;]*m/g, '').trim()}`);
       if (ws.readyState === ws.OPEN) {
         ws.send(`\x1b[90m${String(message).replace(/\r?\n/g, '\r\n')}\x1b[0m\r\n`);
       }
@@ -180,7 +190,12 @@ function attachTerminalServer(server) {
       return fail('Host not found.');
     }
     if (!credential) {
-      return fail('SSH needs a credential profile. Pick one or assign a default to the host.');
+      return fail('The terminal needs a credential profile. Pick one or assign a default to the host.');
+    }
+
+    if (params.get('protocol') === 'winrm') {
+      say(`Opening a WinRM PowerShell session on ${host.address} (line mode: no tab completion, full-screen or interactive programs).`);
+      return runWinRmFallback(ws, host, credential, credentialId, size, say);
     }
 
     let session;
@@ -188,6 +203,7 @@ function attachTerminalServer(server) {
       say(`Connecting to ${host.address} over SSH...`);
       session = await openShell(host.address, credential, size);
     } catch (error) {
+      console.log(`${tag} SSH error (level=${error.level || 'n/a'}, code=${error.code || 'n/a'}): ${error.message}`);
       if (error.level === 'client-authentication') {
         return fail(`SSH authentication failed for ${sshUsername(credential)}.`);
       }

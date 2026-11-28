@@ -1,7 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const net = require('net');
-const { subnetSweepRanges, isTcpPortOpen } = require('../src/services/remoteService');
+const { subnetSweepRanges, isTcpPortOpen, buildMagicPacket } = require('../src/services/remoteService');
+
+test('buildMagicPacket is 6x FF then the MAC 16 times, and rejects bad MACs', () => {
+  const packet = buildMagicPacket('aa:bb:cc:dd:ee:ff');
+  assert.equal(packet.length, 102);
+  assert.ok(packet.subarray(0, 6).every((b) => b === 0xff));
+  for (let i = 0; i < 16; i += 1) {
+    assert.equal(packet.subarray(6 + i * 6, 12 + i * 6).toString('hex'), 'aabbccddeeff');
+  }
+  assert.throws(() => buildMagicPacket('nope'));
+});
 
 test('isTcpPortOpen detects listening and closed local ports', async () => {
   const server = net.createServer((socket) => socket.end());

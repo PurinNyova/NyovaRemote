@@ -24,6 +24,7 @@ function addHistoryEntry(payload) {
     createdAt: new Date().toISOString(),
   };
 
+  console.log(`[${entry.type}] ${entry.status}: ${entry.summary}`);
   const nextHistory = [entry, ...history].slice(0, HISTORY_LIMIT);
   writeJson(HISTORY_FILE, nextHistory);
   return entry;

@@ -1,12 +1,15 @@
 const { spawn } = require('child_process');
 const os = require('os');
 const net = require('net');
+const dgram = require('dgram');
 
 function escapePowerShellSingleQuotedString(value) {
   return String(value).replace(/'/g, "''");
 }
 
-function runPowerShell(script) {
+// Logs outcome only; the script itself can embed credential passwords.
+function runPowerShell(script, label = 'powershell') {
+  const start = Date.now();
   return new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', [
       '-NoProfile',
@@ -34,6 +37,7 @@ function runPowerShell(script) {
       const trimmedStdout = stdout.trim();
       const trimmedStderr = stderr.trim();
       const output = [trimmedStdout, trimmedStderr].filter(Boolean).join('\n');
+      console.log(`[ps] ${label} exited ${code} in ${Date.now() - start}ms${trimmedStderr ? `, stderr: ${trimmedStderr}` : ''}`);
       resolve({
         code,
         stdout: trimmedStdout,
@@ -47,7 +51,7 @@ function runPowerShell(script) {
 async function pingHost(address) {
   const escapedAddress = escapePowerShellSingleQuotedString(address);
   const script = `$result = Test-Connection -ComputerName '${escapedAddress}' -Count 1 -Quiet; if ($result) { Write-Output 'Online' } else { Write-Output 'Offline'; exit 1 }`;
-  const result = await runPowerShell(script);
+  const result = await runPowerShell(script, `ping ${address}`);
   return {
     ok: result.code === 0,
     message: result.output || 'No response',
@@ -157,7 +161,8 @@ async function discoverHostsOnLan() {
     "if ($items) { $items | ConvertTo-Json -Depth 3 -Compress } else { '[]' }",
   ].join('\n');
 
-  const result = await runPowerShell(script);
+  console.log(`[discover] sweeping ${ranges.length} subnet range(s)`);
+  const result = await runPowerShell(script, 'lan discovery');
 
   if (result.code !== 0) {
     throw new Error(result.stderr || result.stdout || 'LAN discovery failed.');
@@ -195,7 +200,70 @@ async function discoverHostsOnLan() {
   }
 
   const winrmOpen = await Promise.all(dedupedHosts.map((host) => isTcpPortOpen(host.address, WINRM_HTTP_PORT)));
-  return dedupedHosts.filter((_host, index) => winrmOpen[index]);
+  const reachable = dedupedHosts.filter((_host, index) => winrmOpen[index]);
+  console.log(`[discover] ${dedupedHosts.length} neighbor(s) found, ${reachable.length} with WinRM open`);
+  return reachable;
+}
+
+// Resolves the address, pings it to fill the ARP cache, then reads its MAC from the neighbor table.
+// Returns null when unknown; ARP only sees hosts on this machine's own subnets.
+async function lookupMacAddress(address) {
+  const script = [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `$ip = [System.Net.Dns]::GetHostAddresses('${escapePowerShellSingleQuotedString(address)}') | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1`,
+    'if (-not $ip) { exit 0 }',
+    '[void](New-Object System.Net.NetworkInformation.Ping).Send($ip, 1000)',
+    "$n = Get-NetNeighbor -AddressFamily IPv4 -IPAddress $ip.ToString() | Where-Object { $_.LinkLayerAddress -and $_.LinkLayerAddress -ne '00-00-00-00-00-00' } | Select-Object -First 1",
+    'if ($n) { $n.LinkLayerAddress }',
+  ].join('\n');
+  const result = await runPowerShell(script, `mac lookup ${address}`);
+  return normalizeMacAddress(result.stdout);
+}
+
+function normalizeMacAddress(value) {
+  const hex = String(value || '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  return hex.length === 12 ? hex.match(/../g).join('-') : null;
+}
+
+// Magic packet: 6 x 0xFF followed by the MAC repeated 16 times.
+function buildMagicPacket(macAddress) {
+  const mac = normalizeMacAddress(macAddress);
+  if (!mac) {
+    throw new Error(`Invalid MAC address: ${macAddress}`);
+  }
+  const macBytes = Buffer.from(mac.replace(/-/g, ''), 'hex');
+  return Buffer.concat([Buffer.alloc(6, 0xff), ...Array(16).fill(macBytes)]);
+}
+
+// Sends to 255.255.255.255 plus each local subnet's broadcast, since Windows only sends the
+// limited broadcast out of one NIC on multi-homed machines.
+function wakeOnLan(macAddress, interfaces = os.networkInterfaces()) {
+  const packet = buildMagicPacket(macAddress);
+  const targets = ['255.255.255.255', ...subnetSweepRanges(interfaces).map(([, last]) => {
+    const n = last + 1;
+    return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+  })];
+
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket('udp4');
+    socket.once('error', (error) => {
+      socket.close();
+      resolve({ ok: false, stdout: '', stderr: error.message });
+    });
+    socket.bind(() => {
+      socket.setBroadcast(true);
+      Promise.allSettled(targets.map((target) => new Promise((done, fail) => {
+        socket.send(packet, 9, target, (error) => (error ? fail(error) : done()));
+      }))).then((results) => {
+        socket.close();
+        const sent = results.filter((r) => r.status === 'fulfilled').length;
+        console.log(`[wol] ${normalizeMacAddress(macAddress)} -> ${sent}/${targets.length} broadcast address(es)`);
+        resolve(sent
+          ? { ok: true, stdout: `Magic packet sent to ${normalizeMacAddress(macAddress)}`, stderr: '' }
+          : { ok: false, stdout: '', stderr: results[0].reason.message });
+      });
+    });
+  });
 }
 
 // Default WinRM HTTP listener; Invoke-Command without -UseSSL connects here.
@@ -215,6 +283,7 @@ function isTcpPortOpen(address, port, timeoutMs = 1500) {
 }
 
 async function launchRdp(address) {
+  console.log(`[rdp] launching mstsc for ${address}`);
   return new Promise((resolve, reject) => {
     const child = spawn('mstsc.exe', [`/v:${address}`], {
       detached: true,
@@ -280,7 +349,7 @@ async function executeScriptOnHost(address, scriptBlock, credentialProfile) {
   ps += `  exit 1;\n`;
   ps += `}\n`;
 
-  const result = await runPowerShell(ps);
+  const result = await runPowerShell(ps, `invoke-command ${address}`);
 
   return {
     ok: result.code === 0,
@@ -350,6 +419,10 @@ module.exports = {
   discoverHostsOnLan,
   subnetSweepRanges,
   isTcpPortOpen,
+  lookupMacAddress,
+  normalizeMacAddress,
+  buildMagicPacket,
+  wakeOnLan,
   openWinRmShell,
   launchRdp,
   executePresetOnHost,

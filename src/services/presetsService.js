@@ -1,28 +1,33 @@
 const { randomUUID } = require('crypto');
 const { readJson, writeJson } = require('../lib/storage');
+const { BUILTIN_PRESETS } = require('./builtinPresets');
 
 const PRESETS_FILE = 'presets.json';
-const DEFAULT_PRESETS = [
-  {
-    id: randomUUID(),
-    name: 'Restart Spooler',
-    description: 'Restart the Print Spooler service on a remote host.',
-    scriptBlock: 'Restart-Service -Name Spooler -Force',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    id: randomUUID(),
-    name: 'Get Top Processes',
-    description: 'List the top 5 processes by CPU usage.',
-    scriptBlock: 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 5 Name, CPU, Id',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+const SEEDED_FILE = 'presets-seeded.json';
+
+// Adds built-ins the user has never had, once each, so deleting or editing one sticks.
+function seedBuiltinPresets(presets) {
+  const seeded = new Set(readJson(SEEDED_FILE, []));
+  const unseeded = BUILTIN_PRESETS.filter((preset) => !seeded.has(preset.id));
+  if (!unseeded.length) {
+    return presets;
   }
-];
+
+  // Name match covers presets from before built-ins had fixed IDs (e.g. the old "Restart Spooler").
+  const existing = new Set(presets.flatMap((preset) => [preset.id, preset.name.toLowerCase()]));
+  const timestamp = new Date().toISOString();
+  const added = unseeded
+    .filter((preset) => !existing.has(preset.id) && !existing.has(preset.name.toLowerCase()))
+    .map((preset) => ({ ...preset, createdAt: timestamp, updatedAt: timestamp }));
+
+  const nextPresets = [...presets, ...added];
+  writeJson(PRESETS_FILE, nextPresets);
+  writeJson(SEEDED_FILE, [...seeded, ...unseeded.map((preset) => preset.id)]);
+  return nextPresets;
+}
 
 function listPresets() {
-  return readJson(PRESETS_FILE, DEFAULT_PRESETS);
+  return seedBuiltinPresets(readJson(PRESETS_FILE, []));
 }
 
 function getPresetById(id) {

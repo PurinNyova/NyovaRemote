@@ -1,5 +1,5 @@
 import { Box, Flex, VStack, Text, Icon, Link as ChakraLink, Button } from '@chakra-ui/react';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import {
   LuLayoutDashboard,
@@ -15,6 +15,7 @@ import {
   LuPanelLeftOpen,
 } from 'react-icons/lu';
 import { useColorMode } from './ColorModeProvider';
+import TerminalPage from '../pages/TerminalPage';
 
 const navItems = [
   { to: '/', label: 'Dashboard', icon: LuLayoutDashboard },
@@ -63,6 +64,9 @@ export default function Layout() {
   const { colorMode, toggleColorMode } = useColorMode();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const sidebarWidth = isSidebarCollapsed ? '88px' : '240px';
+  const isTerminal = useLocation().pathname.startsWith('/terminal');
+  const [terminalMounted, setTerminalMounted] = useState(isTerminal);
+  useEffect(() => { if (isTerminal) setTerminalMounted(true); }, [isTerminal]);
 
   return (
     <Flex minH="100vh" bg="surface.input">
@@ -152,6 +156,11 @@ export default function Layout() {
             </Button>
           </Flex>
           <Outlet />
+          {terminalMounted && (
+            <Box display={isTerminal ? 'block' : 'none'}>
+              <TerminalPage active={isTerminal} />
+            </Box>
+          )}
         </Box>
       </Box>
     </Flex>

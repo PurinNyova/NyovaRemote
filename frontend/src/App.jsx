@@ -5,7 +5,6 @@ import HostsPage from './pages/HostsPage';
 import CredentialsPage from './pages/CredentialsPage';
 import PresetsPage from './pages/PresetsPage';
 import ActionsPage from './pages/ActionsPage';
-import TerminalPage from './pages/TerminalPage';
 import HistoryPage from './pages/HistoryPage';
 
 export default function App() {
@@ -17,7 +16,7 @@ export default function App() {
         <Route path="credentials" element={<CredentialsPage />} />
         <Route path="presets" element={<PresetsPage />} />
         <Route path="actions" element={<ActionsPage />} />
-        <Route path="terminal" element={<TerminalPage />} />
+        <Route path="terminal" element={null /* rendered persistently by Layout so the session survives navigation */} />
         <Route path="history" element={<HistoryPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

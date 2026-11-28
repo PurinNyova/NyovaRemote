@@ -26,7 +26,7 @@ import {
   SelectItem,
   SelectValueText,
 } from '@chakra-ui/react/select';
-import { LuPlus, LuPencil, LuTrash2, LuRadar, LuMonitorDot, LuPower, LuPowerOff, LuSearch } from 'react-icons/lu';
+import { LuPlus, LuPencil, LuTrash2, LuRadar, LuMonitorDot, LuPower, LuPowerOff, LuSearch, LuSunrise } from 'react-icons/lu';
 import {
   fetchHosts,
   discoverHosts,
@@ -38,6 +38,7 @@ import {
   launchRdp,
   restartHosts,
   shutdownHosts,
+  wakeHosts,
   fetchCredentials,
 } from '../api';
 import FormDialog from '../components/FormDialog';
@@ -164,6 +165,7 @@ export default function HostsPage() {
     address: host.hostname || host.address,
     notes: host.notes || `Auto-detected from LAN scan (${host.discoverySource || 'network scan'}, last IP ${host.address})`,
     discoverySource: host.discoverySource || 'neighbor-cache',
+    macAddress: host.macAddress || null,
     credentialId: importCredentialId || null,
   }));
 
@@ -290,6 +292,19 @@ export default function HostsPage() {
     }
   };
 
+  const handleWake = async (targets, label) => {
+    try {
+      const { results } = await wakeHosts(targets.map((h) => h.id));
+      const failed = results.filter((r) => !r.ok);
+      setActionResult({
+        msg: `Wake-on-LAN sent to ${results.length - failed.length} of ${label}.${failed.length ? ` Failed: ${failed.map((r) => `${r.hostName} (${r.stderr})`).join(', ')}` : ''}`,
+        ok: failed.length === 0,
+      });
+    } catch (e) {
+      setActionResult({ msg: e.message, ok: false });
+    }
+  };
+
   const handleRestartAll = async () => {
     if (!targetHosts.length) return;
     if (!confirm(`Restart ${targetLabel}?`)) return;
@@ -347,6 +362,7 @@ export default function HostsPage() {
       host.name,
       host.address,
       host.notes || '',
+      host.macAddress || '',
       credentialName(host.credentialId) || '',
     ].some((value) => value.toLowerCase().includes(normalizedQuery));
     const matchesStatus = statusFilter === 'all' || effectiveStatus === statusFilter;
@@ -407,6 +423,9 @@ export default function HostsPage() {
         <Text fontSize="xs" color="text.mutedLighter">
           Last seen: {host.lastSeenAt ? new Date(host.lastSeenAt).toLocaleString() : 'Never'}
         </Text>
+        <Text fontSize="xs" color="text.mutedLighter">
+          MAC: {host.macAddress || 'Unknown'}
+        </Text>
       </Flex>
 
       <Flex gap="2" wrap="wrap">
@@ -418,6 +437,9 @@ export default function HostsPage() {
         </Button>
         <Button size="sm" variant="ghost" color="brand.primary" borderRadius="lg" _hover={{ bg: 'brand.transparent' }} onClick={() => handleRdp(host)}>
           <Icon><Box as={LuMonitorDot} /></Icon> RDP
+        </Button>
+        <Button size="sm" variant="ghost" color="#4ade80" borderRadius="lg" _hover={{ bg: 'rgba(74, 222, 128, 0.1)' }} onClick={() => handleWake([host], host.name)} disabled={!host.macAddress} title={host.macAddress ? undefined : 'No MAC address saved'}>
+          <Icon><Box as={LuSunrise} /></Icon> Wake
         </Button>
         <Button size="sm" variant="ghost" color="#fb923c" borderRadius="lg" _hover={{ bg: 'rgba(251, 146, 60, 0.1)' }} onClick={() => handleRestart(host)}>
           <Icon><Box as={LuPower} /></Icon> Restart
@@ -453,6 +475,9 @@ export default function HostsPage() {
           </Button>
           <Button variant="ghost" color="brand.primary" borderRadius="xl" _hover={{ bg: 'brand.transparent' }} onClick={handlePingAll} disabled={hosts.length === 0}>
             <Icon><Box as={LuRadar} /></Icon> Ping {bulkSuffix}
+          </Button>
+          <Button variant="ghost" color="#4ade80" borderRadius="xl" _hover={{ bg: 'rgba(74, 222, 128, 0.1)' }} onClick={() => handleWake(targetHosts, targetLabel)} disabled={hosts.length === 0}>
+            <Icon><Box as={LuSunrise} /></Icon> Wake {bulkSuffix}
           </Button>
           <Button variant="ghost" color="#fb923c" borderRadius="xl" _hover={{ bg: 'rgba(251, 146, 60, 0.1)' }} onClick={handleRestartAll} disabled={hosts.length === 0}>
             <Icon><Box as={LuPower} /></Icon> Restart {bulkSuffix}

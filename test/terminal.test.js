@@ -2,6 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('http');
 const WebSocket = require('ws');
+
+process.env.NYOVA_DATA_DIR = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'nyova-test-'));
 const { attachTerminalServer, isSameOrigin, createLineEditor } = require('../src/services/terminalService');
 
 test('line editor echoes input, handles backspace, Ctrl+C and arrow keys', () => {

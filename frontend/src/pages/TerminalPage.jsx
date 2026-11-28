@@ -25,12 +25,13 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { fetchHosts, fetchCredentials } from '../api';
 
-export default function TerminalPage() {
+export default function TerminalPage({ active = true }) {
   const [hosts, setHosts] = useState([]);
   const [credentials, setCredentials] = useState([]);
   const [loading, setLoading] = useState(true);
   const [hostId, setHostId] = useState('');
   const [credentialId, setCredentialId] = useState('');
+  const [protocol, setProtocol] = useState('ssh');
   const [connected, setConnected] = useState(false);
   const containerRef = useRef(null);
   const termRef = useRef(null);
@@ -50,7 +51,8 @@ export default function TerminalPage() {
     }
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  // Page stays mounted across navigation, so reload hosts/credentials whenever it becomes visible.
+  useEffect(() => { if (active) refresh(); }, [active, refresh]);
 
   useEffect(() => {
     if (loading || !containerRef.current) return undefined;
@@ -72,7 +74,8 @@ export default function TerminalPage() {
     };
     const dataSub = term.onData((data) => send({ type: 'data', data }));
     const resizeSub = term.onResize(({ cols, rows }) => send({ type: 'resize', cols, rows }));
-    const observer = new ResizeObserver(() => fit.fit());
+    // Skip while hidden on another page, otherwise the remote PTY gets resized to nothing.
+    const observer = new ResizeObserver(() => containerRef.current?.clientWidth && fit.fit());
     observer.observe(containerRef.current);
 
     termRef.current = term;
@@ -94,10 +97,10 @@ export default function TerminalPage() {
     wsRef.current?.close();
     term.reset();
 
-    const params = new URLSearchParams({ hostId, cols: term.cols, rows: term.rows });
+    const params = new URLSearchParams({ hostId, protocol, cols: term.cols, rows: term.rows });
     if (credentialId) params.set('credentialId', credentialId);
-    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${protocol}://${window.location.host}/api/terminal/ws?${params}`);
+    const wsScheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${wsScheme}://${window.location.host}/api/terminal/ws?${params}`);
 
     ws.onopen = () => setConnected(true);
     ws.onmessage = (event) => term.write(event.data);
@@ -119,6 +122,13 @@ export default function TerminalPage() {
     items: [{ label: 'Use host default', value: '' }, ...credentials.map((c) => ({ label: `${c.name} (${c.username})`, value: c.id }))],
   });
 
+  const protocolCollection = createListCollection({
+    items: [
+      { label: 'SSH', value: 'ssh' },
+      { label: 'WinRM', value: 'winrm' },
+    ],
+  });
+
   if (loading) {
     return <Flex justify="center" align="center" minH="60vh"><Spinner size="xl" color="brand.primary" /></Flex>;
   }
@@ -130,7 +140,7 @@ export default function TerminalPage() {
           <Icon fontSize="2xl" color="brand.primary"><Box as={LuTerminal} /></Icon>
           <Heading size="2xl" color="text.primary" fontWeight="700">Remote Terminal</Heading>
         </Flex>
-        <Text color="text.muted" mt="1">Live SSH session. OpenSSH Server is set up automatically over WinRM if the host does not have it yet.</Text>
+        <Text color="text.muted" mt="1">Live SSH session. OpenSSH Server is set up automatically over WinRM if the host does not have it yet, or pick WinRM to skip SSH entirely.</Text>
       </Box>
 
       <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="5">
@@ -162,6 +172,23 @@ export default function TerminalPage() {
                 <SelectPositioner>
                   <SelectContent bg="surface.dropdown" borderColor="border.default">
                     {credCollection.items.map((item) => (
+                      <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </SelectPositioner>
+              </Portal>
+            </SelectRoot>
+          </Box>
+          <Box flex="1">
+            <Text fontSize="sm" color="text.muted" mb="1">Protocol</Text>
+            <SelectRoot collection={protocolCollection} value={[protocol]} onValueChange={(e) => setProtocol(e.value[0] || 'ssh')}>
+              <SelectTrigger bg="surface.input" border="1px solid" borderColor="border.default" borderRadius="xl" color="text.primary">
+                <SelectValueText />
+              </SelectTrigger>
+              <Portal>
+                <SelectPositioner>
+                  <SelectContent bg="surface.dropdown" borderColor="border.default">
+                    {protocolCollection.items.map((item) => (
                       <SelectItem key={item.value} item={item} color="text.primary" _hover={{ bg: 'brand.transparent' }}>{item.label}</SelectItem>
                     ))}
                   </SelectContent>

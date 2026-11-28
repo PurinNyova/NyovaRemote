@@ -9,6 +9,7 @@ import {
   Icon,
   Spinner,
   Code,
+  Checkbox,
   Portal,
   createListCollection,
 } from '@chakra-ui/react';
@@ -120,7 +121,23 @@ export default function ActionsPage() {
       </Box>
 
       <Box bg="surface.panel" border="1px solid" borderColor="border.default" borderRadius="2xl" p="5">
-        <Text fontWeight="600" color="text.primary" mb="3">Select Target Hosts</Text>
+        <Flex justify="space-between" align="center" mb="3">
+          <Text fontWeight="600" color="text.primary">Select Target Hosts</Text>
+          <Checkbox.Root
+            checked={hosts.length > 0 && selectedHostIds.length === hosts.length
+              ? true
+              : selectedHostIds.length > 0 ? 'indeterminate' : false}
+            onCheckedChange={(e) => setSelectedHostIds(e.checked === true ? hosts.map((h) => h.id) : [])}
+            disabled={hosts.length === 0}
+            colorPalette="cyan"
+          >
+            <Checkbox.HiddenInput />
+            <Checkbox.Control />
+            <Checkbox.Label fontSize="sm" color="text.muted" whiteSpace="nowrap">
+              Select all{selectedHostIds.length ? ` (${selectedHostIds.length}/${hosts.length})` : ''}
+            </Checkbox.Label>
+          </Checkbox.Root>
+        </Flex>
         {hosts.length === 0 ? (
           <Text color="text.mutedLighter" fontSize="sm">No hosts available. Add hosts first.</Text>
         ) : (

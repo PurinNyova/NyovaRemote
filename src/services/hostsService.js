@@ -8,6 +8,7 @@ function normalizeHost(host) {
   return {
     credentialId: null,
     discoverySource: null,
+    macAddress: null,
     lastStatus: 'unknown',
     lastSeenAt: null,
     notes: '',
@@ -34,6 +35,7 @@ function createHost(payload) {
     address: payload.address,
     notes: payload.notes || '',
     discoverySource: payload.discoverySource ?? null,
+    macAddress: payload.macAddress ?? null,
     credentialId: payload.credentialId ?? null,
     lastStatus: 'unknown',
     lastSeenAt: null,
@@ -60,6 +62,7 @@ function updateHost(id, payload) {
     address: payload.address,
     notes: payload.notes || '',
     discoverySource: payload.discoverySource ?? hosts[index].discoverySource ?? null,
+    macAddress: payload.macAddress ?? hosts[index].macAddress ?? null,
     credentialId: payload.credentialId ?? null,
     updatedAt: new Date().toISOString(),
   };

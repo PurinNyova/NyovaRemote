@@ -42,6 +42,7 @@ export const deletePreset = (id) => api(`/api/presets/${id}`, { method: 'DELETE'
 // Actions
 export const launchRdp = (hostId) => api('/api/rdp/launch', { method: 'POST', body: JSON.stringify({ hostId }) });
 export const restartHosts = (hostIds, credentialId) => api('/api/actions/restart', { method: 'POST', body: JSON.stringify({ hostIds, credentialId }) });
+export const wakeHosts = (hostIds) => api('/api/actions/wake', { method: 'POST', body: JSON.stringify({ hostIds }) });
 export const shutdownHosts = (hostIds, credentialId) => api('/api/actions/shutdown', { method: 'POST', body: JSON.stringify({ hostIds, credentialId }) });
 export const executePreset = (hostIds, presetId, credentialId) => api('/api/commands/execute', { method: 'POST', body: JSON.stringify({ hostIds, presetId, credentialId }) });
 

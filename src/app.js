@@ -33,6 +33,9 @@ const {
   restartHost,
   shutdownHost,
   executeTerminalOnHost,
+  lookupMacAddress,
+  normalizeMacAddress,
+  wakeOnLan,
 } = require('./services/remoteService');
 const {
   validateHostPayload,
@@ -72,9 +75,30 @@ function runOnHosts(hosts, credentialId, credentialOverride, run, statusPrefix) 
   }));
 }
 
+// Uses the MAC the client sent (e.g. from discovery), otherwise looks it up; a failed lookup never blocks adding the host.
+async function resolveMacAddress(address, providedMac) {
+  if (providedMac) {
+    return normalizeMacAddress(providedMac);
+  }
+  try {
+    return await lookupMacAddress(address.trim());
+  } catch (error) {
+    console.log(`[mac] lookup failed for ${address}: ${error.message}`);
+    return null;
+  }
+}
+
 function createApp() {
   const app = express();
 
+  // Bodies are not logged: credential routes carry passwords.
+  app.use('/api', (req, res, next) => {
+    const start = Date.now();
+    res.on('finish', () => {
+      console.log(`[http] ${req.method} ${req.originalUrl} -> ${res.statusCode} (${Date.now() - start}ms)`);
+    });
+    next();
+  });
   app.use(express.json());
   app.use(express.static(path.join(process.cwd(), 'frontend', 'dist')));
 
@@ -116,7 +140,7 @@ function createApp() {
     }
   });
 
-  app.post('/api/hosts', (req, res) => {
+  app.post('/api/hosts', async (req, res) => {
     const errors = validateHostPayload(req.body);
     if (errors.length) {
       return res.status(400).json({ errors });
@@ -134,13 +158,14 @@ function createApp() {
       name: req.body.name.trim(),
       address: req.body.address.trim(),
       notes: (req.body.notes || '').trim(),
+      macAddress: await resolveMacAddress(req.body.address, req.body.macAddress),
       credentialId,
     });
 
     return res.status(201).json(host);
   });
 
-  app.post('/api/hosts/import', (req, res) => {
+  app.post('/api/hosts/import', async (req, res) => {
     const errors = validateHostImportPayload(req.body);
     if (errors.length) {
       return res.status(400).json({ errors });
@@ -149,8 +174,12 @@ function createApp() {
     const imported = [];
     const skipped = [];
     const seenAddresses = new Set();
+    // Resolve up front and in parallel, so the create loop below stays synchronous (no interleaved writes).
+    const macAddresses = await Promise.all(req.body.hosts.map((item) => (
+      findHostByAddress(item.address) ? null : resolveMacAddress(item.address, item.macAddress)
+    )));
 
-    for (const item of req.body.hosts) {
+    for (const [itemIndex, item] of req.body.hosts.entries()) {
       const credentialId = item.credentialId ?? null;
       const normalizedAddress = item.address.trim().toLowerCase();
 
@@ -191,6 +220,7 @@ function createApp() {
         address: item.address.trim(),
         notes: (item.notes || '').trim(),
         discoverySource: item.discoverySource ? String(item.discoverySource).trim() : null,
+        macAddress: macAddresses[itemIndex],
         credentialId,
       }));
     }
@@ -441,6 +471,38 @@ function createApp() {
       credentialId: summaryCredentialId,
       status: ok ? 'success' : 'partial',
       summary: `Restart requested for ${hosts.length} host(s)`,
+      details: results,
+    });
+
+    return res.json({ ok, results });
+  });
+
+  app.post('/api/actions/wake', async (req, res) => {
+    const { hostIds } = req.body || {};
+
+    if (!Array.isArray(hostIds) || hostIds.length === 0) {
+      return res.status(400).json({ error: 'hostIds must be a non-empty array.' });
+    }
+
+    const hosts = hostIds.map((id) => getHostById(id)).filter(Boolean);
+    if (hosts.length !== hostIds.length) {
+      return res.status(404).json({ error: 'One or more hosts were not found.' });
+    }
+
+    const results = await Promise.all(hosts.map(async (host) => {
+      const base = { hostId: host.id, hostName: host.name, address: host.address };
+      if (!host.macAddress) {
+        return { ...base, ok: false, stdout: '', stderr: 'No MAC address saved for this host.' };
+      }
+      return { ...base, ...(await wakeOnLan(host.macAddress)) };
+    }));
+
+    const ok = results.every((item) => item.ok);
+    addHistoryEntry({
+      type: 'wake',
+      targetHostIds: hosts.map((host) => host.id),
+      status: ok ? 'success' : 'partial',
+      summary: `Wake-on-LAN sent to ${results.filter((item) => item.ok).length}/${hosts.length} host(s)`,
       details: results,
     });
 
